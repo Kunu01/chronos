@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Text } from '@react-three/drei';
 import * as THREE from 'three';
@@ -1193,7 +1193,202 @@ const ExpressTrainModel = ({ isDark, wheelsRef, envTex }) => {
 };
 
 /**
- * 3D Station Platform & Elevated Memory Signboard
+ * Safe async 3D Image Texture Plane with CORS support & GPU disposal
+ */
+const BillboardPhotoPlane = ({
+  url,
+  width = 1.2,
+  height = 1.2,
+  position = [0, 0, 0.08],
+  rotation = [0, 0, 0],
+}) => {
+  const [texture, setTexture] = useState(null);
+
+  useEffect(() => {
+    if (!url) {
+      setTexture(null);
+      return undefined;
+    }
+    let active = true;
+    const loader = new THREE.TextureLoader();
+    loader.setCrossOrigin('anonymous');
+
+    loader.load(
+      url,
+      (tex) => {
+        if (!active) {
+          tex.dispose();
+          return;
+        }
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.needsUpdate = true;
+        setTexture(tex);
+      },
+      undefined,
+      () => {
+        if (active) setTexture(null);
+      }
+    );
+
+    return () => {
+      active = false;
+    };
+  }, [url]);
+
+  useEffect(() => {
+    return () => {
+      if (texture) texture.dispose();
+    };
+  }, [texture]);
+
+  if (!texture) {
+    return (
+      <mesh position={position} rotation={rotation}>
+        <planeGeometry args={[width, height]} />
+        <meshBasicMaterial color="#1A0E17" side={THREE.DoubleSide} />
+      </mesh>
+    );
+  }
+
+  return (
+    <mesh position={position} rotation={rotation}>
+      <planeGeometry args={[width, height]} />
+      <meshBasicMaterial map={texture} toneMapped={false} side={THREE.DoubleSide} />
+    </mesh>
+  );
+};
+
+/**
+ * 3D Trackside Photo Billboard placed between stations
+ */
+const TracksideImageBoard3D = ({
+  board,
+  position,
+  rotY,
+  sideSign,
+  onSelect,
+  envTex,
+}) => {
+  const xOffset = sideSign * 3.3;
+  const boardY = 1.65;
+  const boardRotY = Math.atan2(-sideSign * 1.3, -3.0);
+  const labelText = board.caption || board.title || '';
+
+  return (
+    <group position={[position.x, position.y, position.z]} rotation={[0, rotY, 0]}>
+      <group
+        position={[xOffset, boardY, 0]}
+        rotation={[0, boardRotY, 0]}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect?.({
+            _id: board._id,
+            stationTitle: board.title || 'Trackside Memory',
+            milestoneDate: board.createdAt,
+            assets: [
+              {
+                type: 'photo',
+                url: board.imageUrl,
+                caption: board.caption || '',
+              },
+            ],
+            secretLetter: board.caption || '',
+          });
+        }}
+      >
+        {/* Dual Support Posts */}
+        {[-0.85, 0.85].map((xPost) => (
+          <mesh key={`tb-post-${xPost}`} position={[xPost, -0.82, 0]}>
+            <cylinderGeometry args={[0.04, 0.05, 1.65, 10]} />
+            <meshStandardMaterial color="#D97706" metalness={0.92} roughness={0.2} envMap={envTex} />
+          </mesh>
+        ))}
+
+        {/* Metallic Frame Housing */}
+        <mesh castShadow>
+          <boxGeometry args={[2.3, 1.62, 0.1]} />
+          <meshPhysicalMaterial
+            color="#1F0814"
+            emissive="#BE123C"
+            emissiveIntensity={0.28}
+            metalness={0.75}
+            roughness={0.22}
+            clearcoat={0.8}
+            envMap={envTex}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+
+        {/* Overhead Gallery Canopy & Warm Light Strip */}
+        <mesh position={[0, 0.86, 0]}>
+          <boxGeometry args={[2.05, 0.055, 0.22]} />
+          <meshStandardMaterial color="#70112C" metalness={0.88} roughness={0.22} envMap={envTex} />
+        </mesh>
+        <mesh position={[0, 0.82, 0]}>
+          <boxGeometry args={[1.85, 0.025, 0.08]} />
+          <meshBasicMaterial color="#FEF08A" />
+        </mesh>
+
+        {/* Front Face: Photo + Optional Caption */}
+        <mesh position={[0, 0, 0.055]}>
+          <planeGeometry args={[2.14, 1.46]} />
+          <meshBasicMaterial color="#0D060C" side={THREE.DoubleSide} />
+        </mesh>
+        <BillboardPhotoPlane
+          url={board.imageUrl}
+          width={2.02}
+          height={labelText ? 1.16 : 1.36}
+          position={[0, labelText ? 0.11 : 0, 0.068]}
+        />
+        {labelText && (
+          <Text
+            position={[0, -0.58, 0.072]}
+            fontSize={0.095}
+            maxWidth={1.95}
+            textAlign="center"
+            color="#FDE047"
+            anchorX="center"
+            anchorY="middle"
+          >
+            {labelText}
+          </Text>
+        )}
+
+        {/* Back Face: Photo + Optional Caption */}
+        <group rotation={[0, Math.PI, 0]}>
+          <mesh position={[0, 0, 0.055]}>
+            <planeGeometry args={[2.14, 1.46]} />
+            <meshBasicMaterial color="#0D060C" side={THREE.DoubleSide} />
+          </mesh>
+          <BillboardPhotoPlane
+            url={board.imageUrl}
+            width={2.02}
+            height={labelText ? 1.16 : 1.36}
+            position={[0, labelText ? 0.11 : 0, 0.068]}
+          />
+          {labelText && (
+            <Text
+              position={[0, -0.58, 0.072]}
+              fontSize={0.095}
+              maxWidth={1.95}
+              textAlign="center"
+              color="#FDE047"
+              anchorX="center"
+              anchorY="middle"
+            >
+              {labelText}
+            </Text>
+          )}
+        </group>
+      </group>
+    </group>
+  );
+};
+
+/**
+ * 3D Station Platform & Elevated Memory Signboard (Image + Text)
  */
 const StationPlatform3D = ({
   station,
@@ -1208,7 +1403,7 @@ const StationPlatform3D = ({
   const platformXOffset = sideSign * 3.2;
   const boardXOffset = sideSign * 3.4;
   const boardZOffset = -3.8;
-  const boardY = 1.7;
+  const boardY = 1.75;
   const boardRotY = Math.atan2(-sideSign * 1.4, -3.4);
 
   const formattedDate = station?.milestoneDate
@@ -1220,6 +1415,112 @@ const StationPlatform3D = ({
     : station?.date || '';
   const stationTitle = station?.stationTitle || station?.stationName || `Milestone ${index + 1}`;
   const captionSnippet = station?.assets?.[0]?.caption || station?.caption || '';
+  const primaryImageUrl =
+    station?.assets?.find((a) => a?.url && (a.type === 'photo' || !a.type))?.url || '';
+
+  const renderBoardFace = () => {
+    if (primaryImageUrl) {
+      return (
+        <>
+          <mesh position={[0, 0, 0.065]}>
+            <planeGeometry args={[2.95, 1.56]} />
+            <meshBasicMaterial color="#0D060C" side={THREE.DoubleSide} />
+          </mesh>
+          {/* Left Framed Image */}
+          <mesh position={[-0.72, 0, 0.07]}>
+            <planeGeometry args={[1.28, 1.28]} />
+            <meshBasicMaterial color="#F59E0B" side={THREE.DoubleSide} />
+          </mesh>
+          <BillboardPhotoPlane
+            url={primaryImageUrl}
+            width={1.2}
+            height={1.2}
+            position={[-0.72, 0, 0.08]}
+          />
+          {/* Right Text Column */}
+          <Text
+            position={[0.66, 0.44, 0.08]}
+            fontSize={0.11}
+            letterSpacing={0.05}
+            maxWidth={1.42}
+            textAlign="center"
+            color="#FDA4AF"
+            anchorX="center"
+            anchorY="middle"
+          >
+            {`STATION 0${index + 1}  •  ${formattedDate.toUpperCase()}`}
+          </Text>
+          <Text
+            position={[0.66, 0.08, 0.08]}
+            fontSize={0.18}
+            maxWidth={1.42}
+            textAlign="center"
+            color="#FFFFFF"
+            anchorX="center"
+            anchorY="middle"
+          >
+            {stationTitle}
+          </Text>
+          {captionSnippet && (
+            <Text
+              position={[0.66, -0.38, 0.08]}
+              fontSize={0.1}
+              maxWidth={1.42}
+              textAlign="center"
+              color="#FDE047"
+              anchorX="center"
+              anchorY="middle"
+            >
+              {captionSnippet}
+            </Text>
+          )}
+        </>
+      );
+    }
+
+    return (
+      <>
+        <mesh position={[0, 0, 0.065]}>
+          <planeGeometry args={[2.95, 1.56]} />
+          <meshBasicMaterial color="#0D060C" side={THREE.DoubleSide} />
+        </mesh>
+        <Text
+          position={[0, 0.42, 0.08]}
+          fontSize={0.13}
+          letterSpacing={0.06}
+          color="#FDA4AF"
+          anchorX="center"
+          anchorY="middle"
+        >
+          {`STATION 0${index + 1}  •  ${formattedDate.toUpperCase()}`}
+        </Text>
+        <Text
+          position={[0, 0.06, 0.08]}
+          fontSize={0.21}
+          maxWidth={2.5}
+          textAlign="center"
+          color="#FFFFFF"
+          anchorX="center"
+          anchorY="middle"
+        >
+          {stationTitle}
+        </Text>
+        {captionSnippet && (
+          <Text
+            position={[0, -0.38, 0.08]}
+            fontSize={0.11}
+            maxWidth={2.4}
+            textAlign="center"
+            color="#FDE047"
+            anchorX="center"
+            anchorY="middle"
+          >
+            {captionSnippet}
+          </Text>
+        )}
+      </>
+    );
+  };
 
   return (
     <group position={[position.x, position.y, position.z]} rotation={[0, rotY, 0]}>
@@ -1282,15 +1583,15 @@ const StationPlatform3D = ({
           onSelect?.(station);
         }}
       >
-        {[-1.0, 1.0].map((xPost) => (
-          <mesh key={`sp-${xPost}`} position={[xPost, -0.68, 0]}>
-            <cylinderGeometry args={[0.045, 0.055, 1.36, 12]} />
+        {[-1.2, 1.2].map((xPost) => (
+          <mesh key={`sp-${xPost}`} position={[xPost, -0.78, 0]}>
+            <cylinderGeometry args={[0.045, 0.055, 1.56, 12]} />
             <meshStandardMaterial color="#D97706" metalness={0.94} roughness={0.18} envMap={envTex} />
           </mesh>
         ))}
 
         <mesh castShadow>
-          <boxGeometry args={[2.6, 1.55, 0.12]} />
+          <boxGeometry args={[3.15, 1.75, 0.12]} />
           <meshPhysicalMaterial
             color="#1F0814"
             emissive="#BE123C"
@@ -1303,94 +1604,19 @@ const StationPlatform3D = ({
           />
         </mesh>
 
-        <mesh position={[0, 0, 0.065]}>
-          <planeGeometry args={[2.42, 1.38]} />
-          <meshBasicMaterial color="#0D060C" side={THREE.DoubleSide} />
-        </mesh>
-
-        <mesh position={[0, 0.82, 0]}>
-          <boxGeometry args={[2.3, 0.06, 0.24]} />
+        <mesh position={[0, 0.92, 0]}>
+          <boxGeometry args={[2.85, 0.06, 0.24]} />
           <meshStandardMaterial color="#70112C" metalness={0.88} roughness={0.22} envMap={envTex} />
         </mesh>
-        <mesh position={[0, 0.78, 0]}>
-          <boxGeometry args={[2.1, 0.025, 0.08]} />
+        <mesh position={[0, 0.88, 0]}>
+          <boxGeometry args={[2.65, 0.025, 0.08]} />
           <meshBasicMaterial color="#FEF08A" />
         </mesh>
 
-        <Text
-          position={[0, 0.42, 0.08]}
-          fontSize={0.13}
-          letterSpacing={0.06}
-          color="#FDA4AF"
-          anchorX="center"
-          anchorY="middle"
-        >
-          {`STATION 0${index + 1}  •  ${formattedDate.toUpperCase()}`}
-        </Text>
-        <Text
-          position={[0, 0.06, 0.08]}
-          fontSize={0.21}
-          maxWidth={2.25}
-          textAlign="center"
-          color="#FFFFFF"
-          anchorX="center"
-          anchorY="middle"
-        >
-          {stationTitle}
-        </Text>
-        {captionSnippet && (
-          <Text
-            position={[0, -0.38, 0.08]}
-            fontSize={0.11}
-            maxWidth={2.2}
-            textAlign="center"
-            color="#FDE047"
-            anchorX="center"
-            anchorY="middle"
-          >
-            {captionSnippet}
-          </Text>
-        )}
+        {renderBoardFace()}
 
         <group rotation={[0, Math.PI, 0]}>
-          <mesh position={[0, 0, 0.065]}>
-            <planeGeometry args={[2.42, 1.38]} />
-            <meshBasicMaterial color="#0D060C" side={THREE.DoubleSide} />
-          </mesh>
-          <Text
-            position={[0, 0.42, 0.08]}
-            fontSize={0.13}
-            letterSpacing={0.06}
-            color="#FDA4AF"
-            anchorX="center"
-            anchorY="middle"
-          >
-            {`STATION 0${index + 1}  •  ${formattedDate.toUpperCase()}`}
-          </Text>
-          <Text
-            position={[0, 0.06, 0.08]}
-            fontSize={0.21}
-            maxWidth={2.25}
-            textAlign="center"
-            color="#FFFFFF"
-            anchorX="center"
-            anchorY="middle"
-          >
-            {stationTitle}
-          </Text>
-          {captionSnippet && (
-            <Text
-              position={[0, -0.38, 0.08]}
-              fontSize={0.11}
-              maxWidth={2.2}
-              textAlign="center"
-              color="#FDE047"
-              anchorX="center"
-              anchorY="middle"
-            >
-              {captionSnippet}
-            </Text>
-          )}
+          {renderBoardFace()}
         </group>
       </group>
     </group>
@@ -2023,6 +2249,7 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
 
 const TrainScene3D = ({
   stations = [],
+  trackBoards = [],
   targetProgressRef,
   currentProgressRef,
   cameraModeRef,
@@ -2076,6 +2303,7 @@ const TrainScene3D = ({
     curve,
     totalLength,
     stationPositions,
+    tracksideBoardPositions,
     sleepers,
     viaductPillars,
     ballastGeo,
@@ -2175,10 +2403,91 @@ const TrainScene3D = ({
       }
     }
 
+    // Compute between-station trackside image boards (from extra station photos + standalone trackBoards)
+    const gapBuckets = new Map();
+    const numGaps = Math.max(1, sPositions.length - 1);
+
+    // 1. Extra photos attached to stations (assets[1..n])
+    stations.forEach((st, stIdx) => {
+      const photos = (st?.assets || []).filter(
+        (a) => a?.url && (a.type === 'photo' || !a.type)
+      );
+      if (photos.length > 1) {
+        const gapKey = sPositions.length >= 2 ? Math.min(stIdx, sPositions.length - 2) : 0;
+        if (!gapBuckets.has(gapKey)) gapBuckets.set(gapKey, []);
+        photos.slice(1).forEach((asset, extraIdx) => {
+          gapBuckets.get(gapKey).push({
+            _id: `${st._id || stIdx}_extra_${extraIdx}`,
+            title: st.stationTitle || `Memory ${stIdx + 1}`,
+            caption: asset.caption || '',
+            imageUrl: asset.url,
+            createdAt: st.milestoneDate,
+            side: 'auto',
+          });
+        });
+      }
+    });
+
+    // 2. Standalone trackside boards from Admin Studio
+    let autoCursor = 0;
+    (trackBoards || []).forEach((tb) => {
+      if (!tb?.imageUrl) return;
+      let gapKey = 0;
+      if (
+        typeof tb.afterStationIndex === 'number' &&
+        tb.afterStationIndex >= 0 &&
+        tb.afterStationIndex < sPositions.length - 1
+      ) {
+        gapKey = tb.afterStationIndex;
+      } else if (sPositions.length >= 2) {
+        gapKey = autoCursor % numGaps;
+        autoCursor += 1;
+      }
+      if (!gapBuckets.has(gapKey)) gapBuckets.set(gapKey, []);
+      gapBuckets.get(gapKey).push(tb);
+    });
+
+    const boardPlacements = [];
+    let globalBoardIdx = 0;
+    gapBuckets.forEach((items, gapIdx) => {
+      let tStart = 0.14;
+      let tEnd = 0.86;
+      if (sPositions.length >= 2 && sPositions[gapIdx] && sPositions[gapIdx + 1]) {
+        const a = sPositions[gapIdx].t;
+        const b = sPositions[gapIdx + 1].t;
+        const pad = (b - a) * 0.24;
+        tStart = a + pad;
+        tEnd = b - pad;
+      } else if (sPositions.length === 1) {
+        tStart = 0.36;
+        tEnd = 0.84;
+      }
+
+      const span = Math.max(0.01, tEnd - tStart);
+      items.forEach((board, idxInGap) => {
+        const frac = (idxInGap + 1) / (items.length + 1);
+        const t = clampVal(tStart + frac * span, 0.04, 0.96);
+        const pos = trackCurve.getPointAt(t);
+        const tangent = trackCurve.getTangentAt(t).normalize();
+        const rotY = Math.atan2(-tangent.x, -tangent.z);
+        const sideSign =
+          board.side === 'left'
+            ? -1
+            : board.side === 'right'
+            ? 1
+            : globalBoardIdx % 2 === 0
+            ? -1
+            : 1;
+        globalBoardIdx += 1;
+        boardPlacements.push({ board, t, pos, rotY, sideSign });
+      });
+    });
+
     return {
       curve: trackCurve,
       totalLength: trackLen,
       stationPositions: sPositions,
+      tracksideBoardPositions: boardPlacements,
       sleepers: tieList,
       viaductPillars: pillars,
       ballastGeo: new THREE.TubeGeometry(ballastCurve, 360, 0.95, 8, false),
@@ -2186,7 +2495,7 @@ const TrainScene3D = ({
       rightRailGeo: new THREE.TubeGeometry(rightCurve, 360, 0.058, 8, false),
       catenaryWireGeo: new THREE.TubeGeometry(catCurve, 280, 0.018, 5, false),
     };
-  }, [stations]);
+  }, [stations, trackBoards]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -2477,6 +2786,18 @@ const TrainScene3D = ({
           />
         );
       })}
+
+      {tracksideBoardPositions.map((item, idx) => (
+        <TracksideImageBoard3D
+          key={item.board._id || `track-board-${idx}`}
+          board={item.board}
+          position={item.pos}
+          rotY={item.rotY}
+          sideSign={item.sideSign}
+          onSelect={onOpenPolaroid}
+          envTex={assets.envTex}
+        />
+      ))}
     </>
   );
 };

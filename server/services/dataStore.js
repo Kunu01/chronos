@@ -6,6 +6,7 @@ import MemoryStation from '../models/MemoryStation.js';
 import ChatMessage from '../models/ChatMessage.js';
 import ActivityLog from '../models/ActivityLog.js';
 import MusicTrack from '../models/MusicTrack.js';
+import TrackBillboard from '../models/TrackBillboard.js';
 import { deleteCloudinaryAssets } from './cloudinaryService.js';
 
 let mongoConnected = false;
@@ -1558,6 +1559,96 @@ export const deletePlaylistTrack = async (id) => {
     const [removed] = fallbackTracks.splice(idx, 1);
     await cacheDel('playlist_tracks');
     await recordActivity('ADMIN', `Removed background music track: "${removed.title}" (RAM)`);
+    return true;
+  }
+  return false;
+};
+
+// --- Trackside Photo Billboards (Between Stations) ---
+let fallbackBillboards = [];
+
+export const getTrackBillboards = async () => {
+  const cached = await cacheGet('track_billboards');
+  if (cached) {
+    try {
+      return JSON.parse(cached);
+    } catch {
+      // continue
+    }
+  }
+  if (mongoConnected) {
+    const boards = await TrackBillboard.find().sort({ order: 1, createdAt: 1 }).lean();
+    await cacheSet('track_billboards', JSON.stringify(boards), 3600);
+    return boards;
+  }
+  return fallbackBillboards;
+};
+
+export const addTrackBillboard = async ({
+  title = '',
+  caption = '',
+  imageUrl,
+  publicId = null,
+  afterStationIndex = -1,
+  side = 'auto',
+}) => {
+  const current = await getTrackBillboards();
+  const nextOrder = current.length;
+  const parsedAfter = Number.isFinite(Number(afterStationIndex)) ? Number(afterStationIndex) : -1;
+  const safeSide = ['auto', 'left', 'right'].includes(side) ? side : 'auto';
+
+  if (mongoConnected) {
+    const doc = await TrackBillboard.create({
+      title: String(title || '').trim(),
+      caption: String(caption || '').trim(),
+      imageUrl,
+      publicId,
+      afterStationIndex: parsedAfter,
+      side: safeSide,
+      order: nextOrder,
+      createdAt: new Date(),
+    });
+    const item = doc.toObject();
+    await cacheDel('track_billboards');
+    await recordActivity('ADMIN', `Added trackside photo board${item.title ? `: "${item.title}"` : ''}`);
+    return item;
+  }
+
+  const board = {
+    _id: `board_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title: String(title || '').trim(),
+    caption: String(caption || '').trim(),
+    imageUrl,
+    publicId,
+    afterStationIndex: parsedAfter,
+    side: safeSide,
+    order: nextOrder,
+    createdAt: new Date().toISOString(),
+  };
+  fallbackBillboards.push(board);
+  await cacheDel('track_billboards');
+  await recordActivity('ADMIN', `Added trackside photo board (RAM)`);
+  return board;
+};
+
+export const deleteTrackBillboard = async (id) => {
+  if (mongoConnected) {
+    const doc = await TrackBillboard.findById(id);
+    if (doc) {
+      if (doc.publicId) {
+        await deleteCloudinaryAssets([doc.publicId]).catch(() => {});
+      }
+      await TrackBillboard.findByIdAndDelete(id);
+      await cacheDel('track_billboards');
+      await recordActivity('ADMIN', `Removed trackside photo board`);
+      return true;
+    }
+  }
+  const idx = fallbackBillboards.findIndex((b) => String(b._id) === String(id));
+  if (idx !== -1) {
+    fallbackBillboards.splice(idx, 1);
+    await cacheDel('track_billboards');
+    await recordActivity('ADMIN', `Removed trackside photo board (RAM)`);
     return true;
   }
   return false;

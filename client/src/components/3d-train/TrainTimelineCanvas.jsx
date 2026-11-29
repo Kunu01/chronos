@@ -46,6 +46,7 @@ const TrainTimelineCanvas = ({
   const { theme } = useTheme();
 
   const [stations, setStations] = useState(DEFAULT_STATIONS);
+  const [trackBoards, setTrackBoards] = useState([]);
   const [activeStationIdx, setActiveStationIdx] = useState(0);
   const [autopilot, setAutopilot] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(false);
@@ -82,12 +83,21 @@ const TrainTimelineCanvas = ({
     let mounted = true;
     const loadTimeline = async () => {
       try {
-        const data = await apiRequest('/memories', { token: vaultToken });
+        const [data, boardsData] = await Promise.all([
+          apiRequest('/memories', { token: vaultToken }).catch(() => []),
+          apiRequest('/memories/boards', { token: vaultToken }).catch(() => []),
+        ]);
         if (mounted && Array.isArray(data)) {
           setStations(data);
         }
+        if (mounted && Array.isArray(boardsData)) {
+          setTrackBoards(boardsData);
+        }
       } catch {
-        if (mounted) setStations([]);
+        if (mounted) {
+          setStations([]);
+          setTrackBoards([]);
+        }
       }
     };
     loadTimeline();
@@ -311,6 +321,7 @@ const TrainTimelineCanvas = ({
         >
           <TrainScene3D
             stations={stations}
+            trackBoards={trackBoards}
             targetProgressRef={targetProgressRef}
             currentProgressRef={currentProgressRef}
             cameraModeRef={cameraModeRef}

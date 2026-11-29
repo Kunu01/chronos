@@ -10,6 +10,9 @@ import {
   fetchPlaylist,
   uploadMusicTrack,
   removeMusicTrack,
+  fetchTrackBillboards,
+  uploadTrackBillboard,
+  removeTrackBillboard,
 } from '../controllers/memoryController.js';
 import { jwtMiddleware, adminAuthMiddleware } from '../middlewares/authMiddleware.js';
 import { standardApiLimiter, mediaUploadLimiter } from '../middlewares/rateLimiter.js';
@@ -69,5 +72,16 @@ router.post(
   uploadMusicTrack
 );
 router.delete('/tracks/:id', standardApiLimiter, adminAuthMiddleware, removeMusicTrack);
+
+// Trackside Photo Billboards (Between Stations)
+router.get('/boards', standardApiLimiter, vaultOrAdminAuth, fetchTrackBillboards);
+router.post(
+  '/boards',
+  mediaUploadLimiter,
+  adminAuthMiddleware,
+  upload.single('imageFile'),
+  uploadTrackBillboard
+);
+router.delete('/boards/:id', standardApiLimiter, adminAuthMiddleware, removeTrackBillboard);
 
 export default router;

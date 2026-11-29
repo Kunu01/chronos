@@ -9,6 +9,9 @@ import {
   getPlaylistTracks,
   addPlaylistTrack,
   deletePlaylistTrack,
+  getTrackBillboards,
+  addTrackBillboard,
+  deleteTrackBillboard,
 } from '../services/dataStore.js';
 import { uploadMediaBuffer } from '../services/cloudinaryService.js';
 import { sendSuccess, sendError } from '../middlewares/errorHandler.js';
@@ -317,6 +320,82 @@ export const removeMusicTrack = async (req, res, next) => {
     }
 
     return sendSuccess(res, { message: 'Track removed from vault playlist.', id });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * GET /api/v1/memories/boards
+ * Returns standalone trackside photo boards placed between stations.
+ */
+export const fetchTrackBillboards = async (_req, res, next) => {
+  try {
+    const boards = await getTrackBillboards();
+    return sendSuccess(res, boards);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/v1/memories/boards
+ * Uploads an image board to Cloudinary or saves an image URL for between-station display.
+ */
+export const uploadTrackBillboard = async (req, res, next) => {
+  try {
+    const { title, caption, imageUrl, afterStationIndex, side } = req.body || {};
+
+    let finalUrl = imageUrl;
+    let publicId = null;
+
+    if (req.file) {
+      const uploaded = await uploadMediaBuffer(req.file, { folder: 'chronos/boards' });
+      finalUrl = uploaded.url;
+      publicId = uploaded.publicId;
+    }
+
+    if (!finalUrl) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Image file or image URL is required.');
+    }
+
+    const board = await addTrackBillboard({
+      title: title || '',
+      caption: caption || '',
+      imageUrl: finalUrl,
+      publicId,
+      afterStationIndex: afterStationIndex !== undefined ? Number(afterStationIndex) : -1,
+      side: side || 'auto',
+    });
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to('chronos_vault').emit('timeline:updated', { boardAdded: board._id });
+    }
+
+    return sendSuccess(res, board, 201);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * DELETE /api/v1/memories/boards/:id
+ */
+export const removeTrackBillboard = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const ok = await deleteTrackBillboard(id);
+    if (!ok) {
+      return sendError(res, 404, 'NOT_FOUND', 'Trackside board not found.');
+    }
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to('chronos_vault').emit('timeline:updated', { boardDeleted: id });
+    }
+
+    return sendSuccess(res, { message: 'Trackside board removed.', id });
   } catch (err) {
     next(err);
   }
