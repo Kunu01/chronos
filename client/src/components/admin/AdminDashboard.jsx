@@ -1232,7 +1232,9 @@ const AdminDashboard = ({ onExit, initialAuthenticated = false }) => {
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block font-medium text-neutral-300">Atmosphere</label>
+                    <label className="mb-1.5 block font-medium text-neutral-300">
+                      Atmosphere <span className="text-neutral-500 font-normal">(Optional)</span>
+                    </label>
                     <div className="flex flex-wrap gap-2">
                       {ENVIRONMENT_THEMES.map((th) => (
                         <button
@@ -1255,7 +1257,7 @@ const AdminDashboard = ({ onExit, initialAuthenticated = false }) => {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="mb-1.5 block font-medium text-neutral-300">
-                        Upload Photo (for Station Board)
+                        Upload Photo <span className="text-neutral-500 font-normal">(Optional)</span>
                       </label>
                       <input
                         type="file"
@@ -1272,7 +1274,7 @@ const AdminDashboard = ({ onExit, initialAuthenticated = false }) => {
                     </div>
                     <div>
                       <label className="mb-1.5 block font-medium text-neutral-300">
-                        Or Paste Image URL
+                        Or Paste Image URL <span className="text-neutral-500 font-normal">(Optional)</span>
                       </label>
                       <input
                         type="url"
@@ -1289,7 +1291,7 @@ const AdminDashboard = ({ onExit, initialAuthenticated = false }) => {
 
                   <div>
                     <label className="mb-1.5 block font-medium text-neutral-300">
-                      Board Caption (shown under title)
+                      Board Caption <span className="text-neutral-500 font-normal">(Optional)</span>
                     </label>
                     <input
                       type="text"
@@ -1302,7 +1304,7 @@ const AdminDashboard = ({ onExit, initialAuthenticated = false }) => {
 
                   <div>
                     <label className="mb-1.5 block font-medium text-neutral-300">
-                      Secret Letter (shown when Polaroid is flipped)
+                      Secret Letter <span className="text-neutral-500 font-normal">(Optional)</span>
                     </label>
                     <textarea
                       rows={3}

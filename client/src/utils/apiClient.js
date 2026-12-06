@@ -28,8 +28,10 @@ export const optimizeCloudinaryUrl = (url) => {
 };
 
 export const apiRequest = async (endpoint, { method = 'GET', body, token, adminToken, isFormData = false } = {}) => {
+  const useFormData =
+    Boolean(isFormData) || (typeof FormData !== 'undefined' && body instanceof FormData);
   const headers = {};
-  if (!isFormData) {
+  if (!useFormData) {
     headers['Content-Type'] = 'application/json';
   }
   if (token) {
@@ -47,7 +49,7 @@ export const apiRequest = async (endpoint, { method = 'GET', body, token, adminT
     method,
     headers,
     credentials: 'include',
-    body: isFormData ? body : body ? JSON.stringify(body) : undefined,
+    body: useFormData ? body : body ? JSON.stringify(body) : undefined,
   });
 
   const json = await res.json().catch(() => ({

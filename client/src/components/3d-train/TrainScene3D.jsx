@@ -1259,6 +1259,7 @@ const BillboardPhotoPlane = ({
   height = 1.2,
   position = [0, 0, 0.08],
   rotation = [0, 0, 0],
+  onDimensionsLoaded,
 }) => {
   const [texture, setTexture] = useState(null);
 
@@ -1282,6 +1283,12 @@ const BillboardPhotoPlane = ({
         tex.minFilter = THREE.LinearFilter;
         tex.magFilter = THREE.LinearFilter;
         tex.needsUpdate = true;
+        if (tex.image?.width && tex.image?.height) {
+          onDimensionsLoaded?.({
+            width: tex.image.width,
+            height: tex.image.height,
+          });
+        }
         setTexture(tex);
       },
       undefined,
@@ -1293,7 +1300,7 @@ const BillboardPhotoPlane = ({
     return () => {
       active = false;
     };
-  }, [url]);
+  }, [url, onDimensionsLoaded]);
 
   useEffect(() => {
     return () => {
@@ -1329,10 +1336,51 @@ const TracksideImageBoard3D = ({
   onSelect,
   envTex,
 }) => {
+  const [isVertical, setIsVertical] = useState(false);
+  const handleDim = React.useCallback(({ width, height }) => {
+    setIsVertical(height > width);
+  }, []);
+
   const xOffset = sideSign * 3.3;
-  const boardY = 1.65;
+  const boardY = isVertical ? 1.95 : 1.65;
   const boardRotY = Math.atan2(-sideSign * 1.3, -3.0);
   const labelText = board.caption || board.title || '';
+
+  const boardW = isVertical ? 1.68 : 2.35;
+  const boardH = isVertical ? 2.45 : 1.62;
+  const innerW = boardW - 0.16;
+  const innerH = boardH - 0.16;
+  const photoW = isVertical ? 1.44 : 2.08;
+  const photoH = isVertical ? (labelText ? 1.88 : 2.15) : labelText ? 1.18 : 1.38;
+
+  const renderFace = () => (
+    <>
+      <mesh position={[0, 0, 0.055]}>
+        <planeGeometry args={[innerW, innerH]} />
+        <meshBasicMaterial color="#0D060C" side={THREE.DoubleSide} />
+      </mesh>
+      <BillboardPhotoPlane
+        url={board.imageUrl}
+        width={photoW}
+        height={photoH}
+        position={[0, labelText ? 0.14 : 0, 0.068]}
+        onDimensionsLoaded={handleDim}
+      />
+      {labelText && (
+        <Text
+          position={[0, -boardH * 0.5 + 0.22, 0.072]}
+          fontSize={0.092}
+          maxWidth={innerW - 0.16}
+          textAlign="center"
+          color="#FDE047"
+          anchorX="center"
+          anchorY="middle"
+        >
+          {labelText}
+        </Text>
+      )}
+    </>
+  );
 
   return (
     <group position={[position.x, position.y, position.z]} rotation={[0, rotY, 0]}>
@@ -1356,15 +1404,15 @@ const TracksideImageBoard3D = ({
           });
         }}
       >
-        {[-0.85, 0.85].map((xPost) => (
-          <mesh key={`tb-post-${xPost}`} position={[xPost, -0.82, 0]}>
+        {[-(boardW * 0.36), boardW * 0.36].map((xPost, pIdx) => (
+          <mesh key={`tb-post-${pIdx}`} position={[xPost, -boardH * 0.5 - 0.4, 0]}>
             <cylinderGeometry args={[0.04, 0.05, 1.65, 10]} />
             <meshStandardMaterial color="#D97706" metalness={0.92} roughness={0.2} envMap={envTex} />
           </mesh>
         ))}
 
         <mesh castShadow>
-          <boxGeometry args={[2.3, 1.62, 0.1]} />
+          <boxGeometry args={[boardW, boardH, 0.1]} />
           <meshPhysicalMaterial
             color="#1F0814"
             emissive="#BE123C"
@@ -1377,63 +1425,19 @@ const TracksideImageBoard3D = ({
           />
         </mesh>
 
-        <mesh position={[0, 0.86, 0]}>
-          <boxGeometry args={[2.05, 0.055, 0.22]} />
+        <mesh position={[0, boardH * 0.5 + 0.05, 0]}>
+          <boxGeometry args={[boardW - 0.22, 0.055, 0.22]} />
           <meshStandardMaterial color="#70112C" metalness={0.88} roughness={0.22} envMap={envTex} />
         </mesh>
-        <mesh position={[0, 0.82, 0]}>
-          <boxGeometry args={[1.85, 0.025, 0.08]} />
+        <mesh position={[0, boardH * 0.5 + 0.01, 0]}>
+          <boxGeometry args={[boardW - 0.4, 0.025, 0.08]} />
           <meshBasicMaterial color="#FEF08A" />
         </mesh>
 
-        <mesh position={[0, 0, 0.055]}>
-          <planeGeometry args={[2.14, 1.46]} />
-          <meshBasicMaterial color="#0D060C" side={THREE.DoubleSide} />
-        </mesh>
-        <BillboardPhotoPlane
-          url={board.imageUrl}
-          width={2.02}
-          height={labelText ? 1.16 : 1.36}
-          position={[0, labelText ? 0.11 : 0, 0.068]}
-        />
-        {labelText && (
-          <Text
-            position={[0, -0.58, 0.072]}
-            fontSize={0.095}
-            maxWidth={1.95}
-            textAlign="center"
-            color="#FDE047"
-            anchorX="center"
-            anchorY="middle"
-          >
-            {labelText}
-          </Text>
-        )}
+        {renderFace()}
 
         <group rotation={[0, Math.PI, 0]}>
-          <mesh position={[0, 0, 0.055]}>
-            <planeGeometry args={[2.14, 1.46]} />
-            <meshBasicMaterial color="#0D060C" side={THREE.DoubleSide} />
-          </mesh>
-          <BillboardPhotoPlane
-            url={board.imageUrl}
-            width={2.02}
-            height={labelText ? 1.16 : 1.36}
-            position={[0, labelText ? 0.11 : 0, 0.068]}
-          />
-          {labelText && (
-            <Text
-              position={[0, -0.58, 0.072]}
-              fontSize={0.095}
-              maxWidth={1.95}
-              textAlign="center"
-              color="#FDE047"
-              anchorX="center"
-              anchorY="middle"
-            >
-              {labelText}
-            </Text>
-          )}
+          {renderFace()}
         </group>
       </group>
     </group>
@@ -1441,7 +1445,7 @@ const TracksideImageBoard3D = ({
 };
 
 /**
- * 3D Station Platform & Elevated Memory Signboard (Image + Text)
+ * 3D Station Platform & Elevated Memory Signboard (Adapts Vertical/Horizontal to Photo)
  */
 const StationPlatform3D = ({
   station,
@@ -1453,10 +1457,15 @@ const StationPlatform3D = ({
   tileTex,
   envTex,
 }) => {
+  const [isVertical, setIsVertical] = useState(false);
+  const handleDim = React.useCallback(({ width, height }) => {
+    setIsVertical(height > width);
+  }, []);
+
   const platformXOffset = sideSign * 3.2;
   const boardXOffset = sideSign * 3.4;
   const boardZOffset = -3.8;
-  const boardY = 1.75;
+  const boardY = isVertical ? 2.08 : 1.75;
   const boardRotY = Math.atan2(-sideSign * 1.4, -3.4);
 
   const formattedDate = station?.milestoneDate
@@ -1471,29 +1480,37 @@ const StationPlatform3D = ({
   const primaryImageUrl =
     station?.assets?.find((a) => a?.url && (a.type === 'photo' || !a.type))?.url || '';
 
+  const boardW = primaryImageUrl && isVertical ? 2.15 : 3.25;
+  const boardH = primaryImageUrl && isVertical ? 2.95 : 1.75;
+  const innerW = boardW - 0.18;
+  const innerH = boardH - 0.18;
+
   const renderBoardFace = () => {
-    if (primaryImageUrl) {
+    if (primaryImageUrl && isVertical) {
       return (
         <>
           <mesh position={[0, 0, 0.065]}>
-            <planeGeometry args={[2.95, 1.56]} />
+            <planeGeometry args={[innerW, innerH]} />
             <meshBasicMaterial color="#0D060C" side={THREE.DoubleSide} />
           </mesh>
-          <mesh position={[-0.72, 0, 0.07]}>
-            <planeGeometry args={[1.28, 1.28]} />
+          {/* Vertical Portrait Photo on Top */}
+          <mesh position={[0, 0.42, 0.07]}>
+            <planeGeometry args={[1.56, 1.74]} />
             <meshBasicMaterial color="#F59E0B" side={THREE.DoubleSide} />
           </mesh>
           <BillboardPhotoPlane
             url={primaryImageUrl}
-            width={1.2}
-            height={1.2}
-            position={[-0.72, 0, 0.08]}
+            width={1.48}
+            height={1.66}
+            position={[0, 0.42, 0.08]}
+            onDimensionsLoaded={handleDim}
           />
+          {/* Station Number, Date, Name & Caption Below */}
           <Text
-            position={[0.66, 0.44, 0.08]}
-            fontSize={0.11}
+            position={[0, -0.62, 0.08]}
+            fontSize={0.105}
             letterSpacing={0.05}
-            maxWidth={1.42}
+            maxWidth={1.85}
             textAlign="center"
             color="#FDA4AF"
             anchorX="center"
@@ -1502,9 +1519,9 @@ const StationPlatform3D = ({
             {`STATION 0${index + 1}  •  ${formattedDate.toUpperCase()}`}
           </Text>
           <Text
-            position={[0.66, 0.08, 0.08]}
-            fontSize={0.18}
-            maxWidth={1.42}
+            position={[0, -0.92, 0.08]}
+            fontSize={0.17}
+            maxWidth={1.85}
             textAlign="center"
             color="#FFFFFF"
             anchorX="center"
@@ -1514,9 +1531,68 @@ const StationPlatform3D = ({
           </Text>
           {captionSnippet && (
             <Text
-              position={[0.66, -0.38, 0.08]}
-              fontSize={0.1}
-              maxWidth={1.42}
+              position={[0, -1.22, 0.08]}
+              fontSize={0.092}
+              maxWidth={1.85}
+              textAlign="center"
+              color="#FDE047"
+              anchorX="center"
+              anchorY="middle"
+            >
+              {captionSnippet}
+            </Text>
+          )}
+        </>
+      );
+    }
+
+    if (primaryImageUrl) {
+      return (
+        <>
+          <mesh position={[0, 0, 0.065]}>
+            <planeGeometry args={[innerW, innerH]} />
+            <meshBasicMaterial color="#0D060C" side={THREE.DoubleSide} />
+          </mesh>
+          {/* Horizontal Landscape Photo on Left */}
+          <mesh position={[-0.74, 0, 0.07]}>
+            <planeGeometry args={[1.48, 1.18]} />
+            <meshBasicMaterial color="#F59E0B" side={THREE.DoubleSide} />
+          </mesh>
+          <BillboardPhotoPlane
+            url={primaryImageUrl}
+            width={1.4}
+            height={1.1}
+            position={[-0.74, 0, 0.08]}
+            onDimensionsLoaded={handleDim}
+          />
+          <Text
+            position={[0.72, 0.44, 0.08]}
+            fontSize={0.105}
+            letterSpacing={0.05}
+            maxWidth={1.45}
+            textAlign="center"
+            color="#FDA4AF"
+            anchorX="center"
+            anchorY="middle"
+          >
+            {`STATION 0${index + 1}  •  ${formattedDate.toUpperCase()}`}
+          </Text>
+          <Text
+            position={[0.72, 0.08, 0.08]}
+            fontSize={0.175}
+            maxWidth={1.45}
+            textAlign="center"
+            color="#FFFFFF"
+            anchorX="center"
+            anchorY="middle"
+          >
+            {stationTitle}
+          </Text>
+          {captionSnippet && (
+            <Text
+              position={[0.72, -0.38, 0.08]}
+              fontSize={0.095}
+              maxWidth={1.45}
               textAlign="center"
               color="#FDE047"
               anchorX="center"
@@ -1532,7 +1608,7 @@ const StationPlatform3D = ({
     return (
       <>
         <mesh position={[0, 0, 0.065]}>
-          <planeGeometry args={[2.95, 1.56]} />
+          <planeGeometry args={[innerW, innerH]} />
           <meshBasicMaterial color="#0D060C" side={THREE.DoubleSide} />
         </mesh>
         <Text
@@ -1634,15 +1710,15 @@ const StationPlatform3D = ({
           onSelect?.(station);
         }}
       >
-        {[-1.2, 1.2].map((xPost) => (
-          <mesh key={`sp-${xPost}`} position={[xPost, -0.78, 0]}>
-            <cylinderGeometry args={[0.045, 0.055, 1.56, 12]} />
+        {[-(boardW * 0.38), boardW * 0.38].map((xPost, pIdx) => (
+          <mesh key={`sp-${pIdx}`} position={[xPost, -boardH * 0.5 - 0.35, 0]}>
+            <cylinderGeometry args={[0.045, 0.055, 1.65, 12]} />
             <meshStandardMaterial color="#D97706" metalness={0.94} roughness={0.18} envMap={envTex} />
           </mesh>
         ))}
 
         <mesh castShadow>
-          <boxGeometry args={[3.15, 1.75, 0.12]} />
+          <boxGeometry args={[boardW, boardH, 0.12]} />
           <meshPhysicalMaterial
             color="#1F0814"
             emissive="#BE123C"
@@ -1655,12 +1731,12 @@ const StationPlatform3D = ({
           />
         </mesh>
 
-        <mesh position={[0, 0.92, 0]}>
-          <boxGeometry args={[2.85, 0.06, 0.24]} />
+        <mesh position={[0, boardH * 0.5 + 0.05, 0]}>
+          <boxGeometry args={[boardW - 0.28, 0.06, 0.24]} />
           <meshStandardMaterial color="#70112C" metalness={0.88} roughness={0.22} envMap={envTex} />
         </mesh>
-        <mesh position={[0, 0.88, 0]}>
-          <boxGeometry args={[2.65, 0.025, 0.08]} />
+        <mesh position={[0, boardH * 0.5 + 0.01, 0]}>
+          <boxGeometry args={[boardW - 0.48, 0.025, 0.08]} />
           <meshBasicMaterial color="#FEF08A" />
         </mesh>
 
@@ -2988,18 +3064,18 @@ const TrainScene3D = ({
 
     const sideSign = nearestStationInfo?.sideSign || 1;
 
-    // FPP Camera: Unobstructed Cab Nose Panoramic View right ahead of windshield (+3.65m along tangent, +1.48m up)
+    // FPP Camera: Rock-steady Cab Nose Panoramic View looking cleanly down the track ahead
     const fppPos = trainPos
       .clone()
-      .addScaledVector(tangent, 3.65)
-      .add(new THREE.Vector3(0, 1.48 + swayBounce, 0));
+      .addScaledVector(tangent, 3.68)
+      .add(new THREE.Vector3(0, 1.55, 0));
 
     const aheadTrackPoint = curve
-      .getPointAt(clampVal(nextT + 0.045, 0.002, 0.998))
-      .add(new THREE.Vector3(0, 0.72, 0));
+      .getPointAt(clampVal(nextT + 0.04, 0.002, 0.998))
+      .add(new THREE.Vector3(0, 0.88, 0));
 
     const fppLook = nearestStationInfo
-      ? aheadTrackPoint.clone().lerp(nearestStationInfo.signboardWorldPos, stationLookWeight * 0.75)
+      ? aheadTrackPoint.clone().lerp(nearestStationInfo.signboardWorldPos, stationLookWeight * 0.14)
       : aheadTrackPoint;
 
     // TPP Camera: Sweeping scenic angle showing all 3 articulated coaches curving on the rails!
@@ -3031,8 +3107,10 @@ const TrainScene3D = ({
     const desiredCamPos = tppPos.lerp(fppPos, fppWeight);
     const desiredLookAt = tppLook.lerp(fppLook, fppWeight);
 
-    camera.position.lerp(desiredCamPos, Math.min(1, dt * 6.5));
-    lookAtVecRef.current.lerp(desiredLookAt, Math.min(1, dt * 6.5));
+    const posStiffness = fppWeight > 0.85 ? 24.0 : 6.5;
+    const lookStiffness = fppWeight > 0.85 ? 16.0 : 6.5;
+    camera.position.lerp(desiredCamPos, Math.min(1, dt * posStiffness));
+    lookAtVecRef.current.lerp(desiredLookAt, Math.min(1, dt * lookStiffness));
     camera.lookAt(lookAtVecRef.current);
   });
 

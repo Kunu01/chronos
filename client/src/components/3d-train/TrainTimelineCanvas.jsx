@@ -159,10 +159,10 @@ const TrainTimelineCanvas = ({
           const idxFloat = (targetProgressRef.current - 0.06) / stepSpan;
           const nearest = Math.round(clamp(idxFloat, 0, stations.length - 1));
           const stationT = 0.06 + nearest * stepSpan;
-          if (Math.abs(targetProgressRef.current - stationT) < stepSpan * 0.24) {
+          if (Math.abs(targetProgressRef.current - stationT) < stepSpan * 0.08) {
             const pulled =
               targetProgressRef.current +
-              (stationT - targetProgressRef.current) * Math.min(1, dt * 4.5);
+              (stationT - targetProgressRef.current) * Math.min(1, dt * 3.0);
             targetProgressRef.current = pulled;
             updateProgressBarDom(pulled);
           }

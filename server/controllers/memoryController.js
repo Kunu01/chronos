@@ -17,17 +17,30 @@ import { uploadMediaBuffer } from '../services/cloudinaryService.js';
 import { sendSuccess, sendError } from '../middlewares/errorHandler.js';
 
 const createStationSchema = z.object({
-  stationTitle: z.string().min(1).max(80),
-  milestoneDate: z.string().min(1),
+  stationTitle: z.string().trim().min(1, 'Station title is required').max(80),
+  milestoneDate: z.string().trim().min(1, 'Station date is required'),
   environmentTheme: z
-    .enum(['autumn-night', 'rainy-neon', 'sunset', 'midnight', 'stars'])
-    .default('autumn-night'),
+    .preprocess(
+      (v) => (v === '' || v == null ? undefined : v),
+      z.enum(['autumn-night', 'rainy-neon', 'sunset', 'midnight', 'stars']).default('autumn-night')
+    ),
   secretLetter: z.string().max(2000).optional().default(''),
   caption: z.string().max(300).optional().default(''),
-  displayType: z.enum(['billboard', 'coupe-table']).optional().default('billboard'),
-  mediaUrl: z.string().optional(),
-  mediaType: z.enum(['photo', 'audio', 'video']).optional().default('photo'),
-  trackOrder: z.coerce.number().optional(),
+  displayType: z
+    .preprocess(
+      (v) => (v === '' || v == null ? undefined : v),
+      z.enum(['billboard', 'coupe-table']).default('billboard')
+    ),
+  mediaUrl: z.string().optional().default(''),
+  mediaType: z
+    .preprocess(
+      (v) => (v === '' || v == null ? undefined : v),
+      z.enum(['photo', 'audio', 'video']).default('photo')
+    ),
+  trackOrder: z.preprocess(
+    (v) => (v === '' || v == null ? undefined : v),
+    z.coerce.number().optional()
+  ),
 });
 
 /**
