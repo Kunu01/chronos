@@ -280,7 +280,11 @@ export const fetchPlaylist = async (_req, res, next) => {
  */
 export const uploadMusicTrack = async (req, res, next) => {
   try {
-    const { title, artist, audioUrl } = req.body || {};
+    const rawBody = req.body || {};
+    const title = typeof rawBody.title === 'string' ? rawBody.title.trim() : '';
+    const artist = typeof rawBody.artist === 'string' ? rawBody.artist.trim() : '';
+    const audioUrl = typeof rawBody.audioUrl === 'string' ? rawBody.audioUrl.trim() : '';
+
     if (!title) {
       return sendError(res, 400, 'VALIDATION_ERROR', 'Song title is required.');
     }
@@ -289,9 +293,21 @@ export const uploadMusicTrack = async (req, res, next) => {
     let publicId = null;
 
     if (req.file) {
-      const uploaded = await uploadMediaBuffer(req.file, { folder: 'chronos/music' });
-      finalUrl = uploaded.url;
-      publicId = uploaded.publicId;
+      try {
+        const uploaded = await uploadMediaBuffer(req.file, {
+          folder: 'chronos/music',
+          forceAudio: true,
+        });
+        finalUrl = uploaded.url;
+        publicId = uploaded.publicId;
+      } catch (uploadErr) {
+        return sendError(
+          res,
+          400,
+          'UPLOAD_FAILED',
+          uploadErr?.message || 'Failed to upload audio file.'
+        );
+      }
     }
 
     if (!finalUrl) {
