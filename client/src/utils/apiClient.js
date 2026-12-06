@@ -52,10 +52,24 @@ export const apiRequest = async (endpoint, { method = 'GET', body, token, adminT
     body: useFormData ? body : body ? JSON.stringify(body) : undefined,
   });
 
-  const json = await res.json().catch(() => ({
-    success: false,
-    error: { code: 'NETWORK_ERROR', message: 'Invalid server response' },
-  }));
+  const rawText = await res.text();
+  let json;
+  try {
+    json = rawText ? JSON.parse(rawText) : null;
+  } catch {
+    json = null;
+  }
+
+  if (!json || typeof json !== 'object') {
+    const statusLabel = res.status ? `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}` : 'empty response';
+    json = {
+      success: false,
+      error: {
+        code: 'NETWORK_ERROR',
+        message: `Invalid server response (${statusLabel})`,
+      },
+    };
+  }
 
   if (!res.ok || !json.success) {
     const err = new Error(json?.error?.message || 'Request failed');

@@ -27,6 +27,15 @@ export const sendError = (
 
 export const errorHandler = (err, _req, res, _next) => {
   console.error('[CHRONOS ERROR]', err.message);
+  if (err.code === 'LIMIT_FILE_SIZE') {
+    return sendError(
+      res,
+      413,
+      'FILE_TOO_LARGE',
+      'File is too large. Maximum allowed size is 50MB.',
+      null
+    );
+  }
   const statusCode = err.statusCode || 500;
   return sendError(
     res,

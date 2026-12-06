@@ -91,6 +91,7 @@ export const uploadMediaBuffer = async (
         });
       });
 
+      stream.on('error', (streamErr) => reject(streamErr));
       stream.end(file.buffer);
     });
   }
