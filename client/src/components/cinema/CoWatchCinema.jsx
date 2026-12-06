@@ -9,6 +9,9 @@ import {
   Link2,
   Film,
   Volume2,
+  Maximize2,
+  Minimize2,
+  Smartphone,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
@@ -89,6 +92,9 @@ const CoWatchCinema = ({ webrtc }) => {
   const [isCasting, setIsCasting] = useState(false);
   const [castNotice, setCastNotice] = useState('');
   const [remoteMutedTapNeeded, setRemoteMutedTapNeeded] = useState(false);
+  const [isVerticalVideo, setIsVerticalVideo] = useState(false);
+  const [videoRotated, setVideoRotated] = useState(false);
+  const [fillScreen, setFillScreen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -342,6 +348,23 @@ const CoWatchCinema = ({ webrtc }) => {
     }
   }, [cinemaFallbackTriggered]);
 
+  const detectVideoOrientation = useCallback(() => {
+    const v = videoRef.current;
+    if (!v || !v.videoWidth || !v.videoHeight) return;
+    setIsVerticalVideo(v.videoHeight > v.videoWidth);
+  }, []);
+
+  const handleToggleRotate = useCallback(() => {
+    setVideoRotated((prev) => {
+      const next = !prev;
+      if (typeof window !== 'undefined' && window.screen?.orientation?.lock) {
+        const target = next ? 'landscape' : 'portrait';
+        window.screen.orientation.lock(target).catch(() => {});
+      }
+      return next;
+    });
+  }, []);
+
   const handleSelectMovieFile = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -350,6 +373,8 @@ const CoWatchCinema = ({ webrtc }) => {
     hasAutoCastRef.current = false;
     setIsCasting(false);
     setCastNotice('');
+    setIsVerticalVideo(false);
+    setVideoRotated(false);
     setLocalFileUrl(url);
     setLocalFileName(file.name);
     setMode('LOCAL_CAST');
@@ -500,7 +525,17 @@ const CoWatchCinema = ({ webrtc }) => {
 
       {/* Main Theater Viewport */}
       <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center gap-2 min-h-0">
-        <div className="relative aspect-video max-h-[38vh] sm:max-h-[46vh] w-full mx-auto overflow-hidden rounded-2xl border border-white/15 bg-black shadow-2xl shrink-0">
+        <div
+          className={`relative mx-auto overflow-hidden rounded-2xl border border-white/15 bg-black shadow-2xl shrink-0 flex items-center justify-center transition-all duration-300 ${
+            mode === 'LOCAL_CAST' && (localFileUrl || remoteCastStream)
+              ? videoRotated
+                ? 'h-[52vh] sm:h-[58vh] w-full'
+                : isVerticalVideo
+                ? `h-[56vh] sm:h-[62vh] ${fillScreen ? 'w-full' : 'w-full max-w-md'}`
+                : 'aspect-video max-h-[44vh] sm:max-h-[54vh] w-full'
+              : 'aspect-video max-h-[38vh] sm:max-h-[46vh] w-full'
+          }`}
+        >
           {mode === 'YOUTUBE_SYNC' ? (
             youtubeVideoId ? (
               <div ref={ytContainerRef} className="h-full w-full" />
@@ -518,8 +553,13 @@ const CoWatchCinema = ({ webrtc }) => {
                 autoPlay
                 playsInline
                 onTimeUpdate={() => setCurrentTime(videoRef.current?.currentTime || 0)}
-                onLoadedMetadata={() => setDuration(videoRef.current?.duration || 0)}
+                onLoadedMetadata={() => {
+                  setDuration(videoRef.current?.duration || 0);
+                  detectVideoOrientation();
+                }}
+                onResize={detectVideoOrientation}
                 onLoadedData={() => {
+                  detectVideoOrientation();
                   if (isHost && !hasAutoCastRef.current) {
                     hasAutoCastRef.current = true;
                     handleStartLiveCast();
@@ -530,7 +570,24 @@ const CoWatchCinema = ({ webrtc }) => {
                 }}
                 onPlay={() => setIsPlaying(true)}
                 onPause={() => setIsPlaying(false)}
-                className="h-full w-full object-contain bg-black"
+                style={
+                  videoRotated
+                    ? {
+                        width: '50vh',
+                        height: '86vw',
+                        maxWidth: '540px',
+                        maxHeight: '760px',
+                        transform: 'rotate(90deg)',
+                      }
+                    : undefined
+                }
+                className={`bg-black transition-transform duration-300 ${
+                  videoRotated
+                    ? 'object-contain shrink-0'
+                    : fillScreen
+                    ? 'h-full w-full object-cover'
+                    : 'h-full w-full object-contain'
+                }`}
               />
               {remoteMutedTapNeeded && (
                 <button
@@ -617,6 +674,38 @@ const CoWatchCinema = ({ webrtc }) => {
                 <Radio className={`h-3 w-3 ${isCasting ? 'animate-pulse' : ''}`} />
                 {isCasting ? 'Casting' : 'Cast'}
               </button>
+            )}
+
+            {mode === 'LOCAL_CAST' && (localFileUrl || remoteCastStream) && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleToggleRotate}
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition ${
+                    videoRotated
+                      ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
+                      : 'bg-white/10 text-zinc-200 hover:bg-white/20'
+                  }`}
+                  title="Rotate video 90°"
+                >
+                  <Smartphone className={`h-3 w-3 transition-transform ${videoRotated ? 'rotate-90' : ''}`} />
+                  <span className="hidden xs:inline">Rotate</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setFillScreen((f) => !f)}
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition ${
+                    fillScreen
+                      ? 'bg-rose-500/25 text-rose-200 border border-rose-400/40'
+                      : 'bg-white/10 text-zinc-200 hover:bg-white/20'
+                  }`}
+                  title={fillScreen ? 'Fit video' : 'Fill frame'}
+                >
+                  {fillScreen ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
+                  <span className="hidden xs:inline">{fillScreen ? 'Fit' : 'Fill'}</span>
+                </button>
+              </>
             )}
           </div>
 
