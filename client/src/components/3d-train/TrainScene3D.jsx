@@ -42,10 +42,74 @@ const fbm2D = (x, y, octaves = 4) => {
 };
 
 /**
- * Generates procedural PBR CanvasTextures & Equirectangular Reflection Map
+ * Custom twist-free ribbon BufferGeometry extruded along a 3D spline.
+ * Used for crisp trapezoidal railway ballast, steel I-rails, and 2-lane highway road decks.
  */
-const useProceduralAssets = (isDark) => {
+const buildRibbonGeometry = (
+  curve,
+  segments,
+  profile,
+  { lateralOffset = 0, yOffset = 0, uMin = 0, uMax = 1, uvRepeatV = 120 } = {}
+) => {
+  const ringLen = profile.length;
+  const vertCount = (segments + 1) * ringLen;
+  const positions = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+  const indices = [];
+  const up = new THREE.Vector3(0, 1, 0);
+  const pTmp = new THREE.Vector3();
+  const tangTmp = new THREE.Vector3();
+  const rightTmp = new THREE.Vector3();
+  const frameUpTmp = new THREE.Vector3();
+
+  for (let i = 0; i <= segments; i++) {
+    const frac = i / segments;
+    const u = clampVal(uMin + frac * (uMax - uMin), 0.0005, 0.9995);
+    curve.getPointAt(u, pTmp);
+    curve.getTangentAt(u, tangTmp).normalize();
+    rightTmp.crossVectors(tangTmp, up).normalize();
+    frameUpTmp.crossVectors(rightTmp, tangTmp).normalize();
+
+    for (let j = 0; j < ringLen; j++) {
+      const [lx, ly] = profile[j];
+      const idx = i * ringLen + j;
+      const wx = pTmp.x + rightTmp.x * (lx + lateralOffset) + frameUpTmp.x * (ly + yOffset);
+      const wy = pTmp.y + rightTmp.y * (lx + lateralOffset) + frameUpTmp.y * (ly + yOffset);
+      const wz = pTmp.z + rightTmp.z * (lx + lateralOffset) + frameUpTmp.z * (ly + yOffset);
+
+      positions[idx * 3] = wx;
+      positions[idx * 3 + 1] = wy;
+      positions[idx * 3 + 2] = wz;
+      uvs[idx * 2] = ringLen > 1 ? j / (ringLen - 1) : 0;
+      uvs[idx * 2 + 1] = frac * uvRepeatV;
+    }
+  }
+
+  for (let i = 0; i < segments; i++) {
+    for (let j = 0; j < ringLen - 1; j++) {
+      const a = i * ringLen + j;
+      const b = (i + 1) * ringLen + j;
+      const c = (i + 1) * ringLen + (j + 1);
+      const d = i * ringLen + (j + 1);
+      indices.push(a, b, d);
+      indices.push(b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+/**
+ * Generates high-resolution, anisotropically-filtered PBR CanvasTextures
+ */
+const useProceduralAssets = (isDark, maxAnisotropy = 8) => {
   return useMemo(() => {
+    const aniso = Math.min(16, Math.max(1, maxAnisotropy));
     const makeCanvas = (w, h) => {
       const c = document.createElement('canvas');
       c.width = w;
@@ -53,7 +117,7 @@ const useProceduralAssets = (isDark) => {
       return c;
     };
 
-    // 1. Equirectangular Reflection Map (for train clearcoat, chrome, rails, water)
+    // 1. Equirectangular Reflection Map
     const envCanvas = makeCanvas(512, 256);
     const envCtx = envCanvas.getContext('2d');
     const envGrad = envCtx.createLinearGradient(0, 0, 0, 256);
@@ -86,61 +150,74 @@ const useProceduralAssets = (isDark) => {
     envTex.mapping = THREE.EquirectangularReflectionMapping;
     envTex.colorSpace = THREE.SRGBColorSpace;
 
-    // 2. Crushed Granite Ballast Texture
-    const gravelCanvas = makeCanvas(256, 256);
+    // 2. Crisp High-Res Crushed Granite Ballast Texture (512x512 + Max Anisotropy)
+    const gravelCanvas = makeCanvas(512, 512);
     const gCtx = gravelCanvas.getContext('2d');
-    gCtx.fillStyle = '#474B52';
-    gCtx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 6500; i++) {
-      const x = (hash2D(i, 1.3) * 256) | 0;
-      const y = (hash2D(i, 7.9) * 256) | 0;
-      const s = 1 + ((hash2D(i, 3.1) * 3) | 0);
-      const shade = 48 + ((hash2D(i, 9.4) * 75) | 0);
-      gCtx.fillStyle = `rgb(${shade},${shade - 2},${shade + 2})`;
-      gCtx.fillRect(x, y, s, s);
+    gCtx.fillStyle = '#3E434B';
+    gCtx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 24000; i++) {
+      const x = (hash2D(i, 1.3) * 512) | 0;
+      const y = (hash2D(i, 7.9) * 512) | 0;
+      const w = 2 + ((hash2D(i, 3.1) * 4) | 0);
+      const h = 2 + ((hash2D(i, 5.2) * 4) | 0);
+      const shade = 44 + ((hash2D(i, 9.4) * 95) | 0);
+      gCtx.fillStyle = `rgb(${shade},${shade - 2},${shade + 3})`;
+      gCtx.fillRect(x, y, w, h);
     }
+    // Slight dark shoulder shading on left/right edges of ballast
+    const shoulderGrad = gCtx.createLinearGradient(0, 0, 512, 0);
+    shoulderGrad.addColorStop(0, 'rgba(18, 20, 24, 0.55)');
+    shoulderGrad.addColorStop(0.18, 'rgba(18, 20, 24, 0)');
+    shoulderGrad.addColorStop(0.82, 'rgba(18, 20, 24, 0)');
+    shoulderGrad.addColorStop(1, 'rgba(18, 20, 24, 0.55)');
+    gCtx.fillStyle = shoulderGrad;
+    gCtx.fillRect(0, 0, 512, 512);
+
     const gravelTex = new THREE.CanvasTexture(gravelCanvas);
     gravelTex.wrapS = THREE.RepeatWrapping;
     gravelTex.wrapT = THREE.RepeatWrapping;
-    gravelTex.repeat.set(2, 200);
+    gravelTex.repeat.set(1, 220);
+    gravelTex.anisotropy = aniso;
     gravelTex.colorSpace = THREE.SRGBColorSpace;
 
-    // 3. Weathered Creosote Wood Grain Texture
-    const woodCanvas = makeCanvas(128, 128);
+    // 3. Crisp Creosote Timber Sleeper Texture (256x256)
+    const woodCanvas = makeCanvas(256, 256);
     const wCtx = woodCanvas.getContext('2d');
-    wCtx.fillStyle = '#4A2C18';
-    wCtx.fillRect(0, 0, 128, 128);
-    for (let y = 0; y < 128; y++) {
-      const v = 35 + ((fbm2D(y * 0.25, 4.2, 3) * 45) | 0);
-      wCtx.fillStyle = `rgb(${v + 24},${v + 6},${Math.max(8, v - 8)})`;
-      wCtx.fillRect(0, y, 128, 1);
+    wCtx.fillStyle = '#4E2F1B';
+    wCtx.fillRect(0, 0, 256, 256);
+    for (let y = 0; y < 256; y++) {
+      const v = 36 + ((fbm2D(y * 0.18, 4.2, 3) * 48) | 0);
+      wCtx.fillStyle = `rgb(${v + 28},${v + 10},${Math.max(8, v - 6)})`;
+      wCtx.fillRect(0, y, 256, 1);
     }
     const woodTex = new THREE.CanvasTexture(woodCanvas);
+    woodTex.anisotropy = aniso;
     woodTex.colorSpace = THREE.SRGBColorSpace;
 
-    // 4. Organic Terrain Micro-Detail Texture
-    const terrainCanvas = makeCanvas(256, 256);
+    // 4. Organic Terrain Micro-Detail Texture (512x512)
+    const terrainCanvas = makeCanvas(512, 512);
     const tCtx = terrainCanvas.getContext('2d');
-    tCtx.fillStyle = '#888888';
-    tCtx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 5500; i++) {
-      const x = (hash2D(i, 2.1) * 256) | 0;
-      const y = (hash2D(i, 5.7) * 256) | 0;
-      const v = 105 + ((hash2D(i, 8.3) * 55) | 0);
+    tCtx.fillStyle = '#8A8A8A';
+    tCtx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 16000; i++) {
+      const x = (hash2D(i, 2.1) * 512) | 0;
+      const y = (hash2D(i, 5.7) * 512) | 0;
+      const v = 104 + ((hash2D(i, 8.3) * 62) | 0);
       tCtx.fillStyle = `rgb(${v},${v},${v})`;
       tCtx.fillRect(x, y, 2, 2);
     }
     const terrainDetailTex = new THREE.CanvasTexture(terrainCanvas);
     terrainDetailTex.wrapS = THREE.RepeatWrapping;
     terrainDetailTex.wrapT = THREE.RepeatWrapping;
-    terrainDetailTex.repeat.set(42, 110);
+    terrainDetailTex.repeat.set(55, 140);
+    terrainDetailTex.anisotropy = aniso;
 
     // 5. Concrete Platform Stone Tile Texture
     const tileCanvas = makeCanvas(256, 256);
     const pCtx = tileCanvas.getContext('2d');
     pCtx.fillStyle = isDark ? '#2A2330' : '#D6CFD8';
     pCtx.fillRect(0, 0, 256, 256);
-    pCtx.strokeStyle = isDark ? 'rgba(0,0,0,0.4)' : 'rgba(90,70,85,0.22)';
+    pCtx.strokeStyle = isDark ? 'rgba(0,0,0,0.45)' : 'rgba(90,70,85,0.24)';
     pCtx.lineWidth = 2;
     for (let x = 0; x <= 256; x += 64) {
       pCtx.beginPath();
@@ -158,6 +235,7 @@ const useProceduralAssets = (isDark) => {
     tileTex.wrapS = THREE.RepeatWrapping;
     tileTex.wrapT = THREE.RepeatWrapping;
     tileTex.repeat.set(2, 8);
+    tileTex.anisotropy = aniso;
     tileTex.colorSpace = THREE.SRGBColorSpace;
 
     // 6. Night City Skyscraper Window Grid Texture
@@ -178,15 +256,51 @@ const useProceduralAssets = (isDark) => {
       }
     }
     const cityWindowTex = new THREE.CanvasTexture(cityCanvas);
+    cityWindowTex.anisotropy = aniso;
     cityWindowTex.colorSpace = THREE.SRGBColorSpace;
 
-    return { envTex, gravelTex, woodTex, terrainDetailTex, tileTex, cityWindowTex };
-  }, [isDark]);
+    // 7. Crisp 2-Lane Highway Asphalt Road Texture (with dashed center & shoulder lines)
+    const roadCanvas = makeCanvas(256, 512);
+    const rCtx = roadCanvas.getContext('2d');
+    rCtx.fillStyle = '#272B33';
+    rCtx.fillRect(0, 0, 256, 512);
+    for (let i = 0; i < 6000; i++) {
+      const rx = (hash2D(i, 4.1) * 256) | 0;
+      const ry = (hash2D(i, 8.7) * 512) | 0;
+      const shade = 30 + ((hash2D(i, 2.3) * 32) | 0);
+      rCtx.fillStyle = `rgb(${shade},${shade + 2},${shade + 5})`;
+      rCtx.fillRect(rx, ry, 2, 2);
+    }
+    // Outer white/yellow edge lines
+    rCtx.fillStyle = '#FACC15';
+    rCtx.fillRect(14, 0, 7, 512);
+    rCtx.fillRect(235, 0, 7, 512);
+    // Dashed center white divider
+    rCtx.fillStyle = '#F8FAFC';
+    for (let y = 16; y < 512; y += 96) {
+      rCtx.fillRect(123, y, 10, 52);
+    }
+    const roadTex = new THREE.CanvasTexture(roadCanvas);
+    roadTex.wrapS = THREE.RepeatWrapping;
+    roadTex.wrapT = THREE.RepeatWrapping;
+    roadTex.repeat.set(1, 64);
+    roadTex.anisotropy = aniso;
+    roadTex.colorSpace = THREE.SRGBColorSpace;
+
+    return {
+      envTex,
+      gravelTex,
+      woodTex,
+      terrainDetailTex,
+      tileTex,
+      cityWindowTex,
+      roadTex,
+    };
+  }, [isDark, maxAnisotropy]);
 };
 
 /**
- * Dynamic 24-Hour Atmospheric Sky Dome (Morning -> Afternoon -> Evening Sunset -> Moonlit Night)
- * Driven smoothly by progressRef (`0.0 -> 1.0`) with zero React re-renders.
+ * Dynamic 24-Hour Atmospheric Sky Dome
  */
 const DynamicTimeSkyDome = ({ progressRef, isDark }) => {
   const matRef = useRef(null);
@@ -207,7 +321,6 @@ const DynamicTimeSkyDome = ({ progressRef, isDark }) => {
       matRef.current.uniforms.uDayPhase.value = clampVal(progressRef.current, 0, 1);
     }
     if (groupRef.current) {
-      // Keep sky dome centered around camera so horizon & stars never shift awkwardly
       groupRef.current.position.copy(state.camera.position);
     }
   });
@@ -215,7 +328,7 @@ const DynamicTimeSkyDome = ({ progressRef, isDark }) => {
   return (
     <group ref={groupRef}>
       <mesh>
-        <sphereGeometry args={[560, 48, 32]} />
+        <sphereGeometry args={[580, 48, 32]} />
         <shaderMaterial
           ref={matRef}
           side={THREE.BackSide}
@@ -264,40 +377,34 @@ const DynamicTimeSkyDome = ({ progressRef, isDark }) => {
               float h = clamp(dir.y, -0.15, 1.0);
               float p = clamp(uDayPhase, 0.0, 1.0);
 
-              // Phase weights: Morning (0.0-0.25), Afternoon (0.25-0.50), Evening (0.50-0.75), Night (0.75-1.0)
               float wMorn  = 1.0 - smoothstep(0.16, 0.30, p);
               float wAft   = smoothstep(0.16, 0.30, p) * (1.0 - smoothstep(0.42, 0.56, p));
               float wEve   = smoothstep(0.42, 0.56, p) * (1.0 - smoothstep(0.68, 0.82, p));
               float wNight = smoothstep(0.68, 0.82, p);
 
-              // 1. Morning Dawn Colors
               vec3 mornHor = vec3(1.0, 0.84, 0.62);
               vec3 mornMid = vec3(0.96, 0.62, 0.72);
               vec3 mornZen = vec3(0.24, 0.58, 0.86);
               vec3 skyMorn = mix(mornHor, mornMid, smoothstep(-0.02, 0.22, h));
               skyMorn = mix(skyMorn, mornZen, smoothstep(0.18, 0.72, h));
 
-              // 2. Afternoon Crisp Sky Colors (with slight monsoon overcast around p ~ 0.36)
-              float rainMood = smoothstep(0.26, 0.34, p) * (1.0 - smoothstep(0.40, 0.48, p));
+              float rainMood = smoothstep(0.27, 0.34, p) * (1.0 - smoothstep(0.40, 0.48, p));
               vec3 aftHor = mix(vec3(0.68, 0.88, 0.98), vec3(0.42, 0.50, 0.58), rainMood * 0.7);
               vec3 aftZen = mix(vec3(0.10, 0.46, 0.82), vec3(0.20, 0.28, 0.38), rainMood * 0.75);
               vec3 skyAft = mix(aftHor, aftZen, smoothstep(-0.02, 0.68, h));
 
-              // 3. Evening Romantic Sunset Colors
               vec3 eveHor = vec3(1.0, 0.74, 0.36);
               vec3 eveMid = vec3(0.94, 0.36, 0.48);
               vec3 eveZen = vec3(0.18, 0.12, 0.36);
               vec3 skyEve = mix(eveHor, eveMid, smoothstep(-0.02, 0.22, h));
               skyEve = mix(skyEve, eveZen, smoothstep(0.18, 0.76, h));
 
-              // 4. Starry Night Colors
               vec3 ngtHor = vec3(0.06, 0.10, 0.22);
               vec3 ngtZen = vec3(0.01, 0.02, 0.06);
               vec3 skyNight = mix(ngtHor, ngtZen, smoothstep(-0.02, 0.65, h));
 
               vec3 sky = skyMorn * wMorn + skyAft * wAft + skyEve * wEve + skyNight * wNight;
 
-              // Dynamic Sun Direction (rises east-ahead in morning, high overhead in afternoon, sets ahead-west in evening)
               vec3 sunDir = normalize(vec3(
                 mix(0.45, -0.35, p),
                 sin(clamp(p / 0.78, 0.0, 1.0) * 3.14159) * 0.75 + 0.06,
@@ -308,13 +415,11 @@ const DynamicTimeSkyDome = ({ progressRef, isDark }) => {
               sky += vec3(1.0, 0.85, 0.55) * (pow(sunDot, 9.0) * 0.45 + pow(sunDot, 64.0) * 0.5) * sunVis;
               sky = mix(sky, vec3(1.0, 0.98, 0.9), smoothstep(0.9975, 0.9992, sunDot) * sunVis);
 
-              // Glowing Silver Full Moon at Night
               vec3 moonDir = normalize(vec3(0.28, 0.36, -0.88));
               float moonDot = max(dot(dir, moonDir), 0.0);
               sky += vec3(0.65, 0.80, 1.0) * pow(moonDot, 16.0) * 0.35 * wNight;
               sky = mix(sky, vec3(0.95, 0.97, 1.0), smoothstep(0.9980, 0.9993, moonDot) * wNight);
 
-              // Animated FBM Clouds
               if (dir.y > 0.015) {
                 vec2 cloudUV = dir.xz / (dir.y + 0.18) * 1.45 + vec2(uTime * 0.008, uTime * 0.004);
                 float c1 = fbm(cloudUV);
@@ -329,7 +434,6 @@ const DynamicTimeSkyDome = ({ progressRef, isDark }) => {
                 sky = mix(sky, cloudCol, cloudMask * (0.68 + rainMood * 0.22));
               }
 
-              // Twinkling Stars at Evening Dusk & Night
               float starVis = clamp(wEve * 0.45 + wNight, 0.0, 1.0);
               if (dir.y > 0.12 && starVis > 0.02) {
                 vec2 starCell = floor(dir.xz / (dir.y + 0.35) * 145.0);
@@ -355,15 +459,13 @@ const DynamicTimeSkyDome = ({ progressRef, isDark }) => {
 };
 
 /**
- * Sculpted Real-World Multi-Biome 3D Terrain Mesh
- * Carves a river channel + railway corridor across Spring Meadows, Summer Mountains,
- * Autumn Valleys, Golden Desert, Winter Ice Mountains, City Coast, and Ocean Seabed.
+ * Sculpted Multi-Biome 3D Terrain Mesh with River Gorge Channel & Highway Shelf
  */
 const RealisticTerrain = ({ curve, totalLength, detailTex, isDark }) => {
   const terrainGeo = useMemo(() => {
-    const segX = 72;
-    const segZ = 200;
-    const width = 340;
+    const segX = 80;
+    const segZ = 240;
+    const width = 360;
     const len = totalLength + 240;
 
     const geo = new THREE.PlaneGeometry(width, len, segX, segZ);
@@ -372,16 +474,17 @@ const RealisticTerrain = ({ curve, totalLength, detailTex, isDark }) => {
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
 
-    const samples = 240;
+    const samples = 260;
     const trackPts = [];
     for (let i = 0; i <= samples; i++) {
       trackPts.push(curve.getPointAt(i / samples));
     }
 
     const cMeadow = new THREE.Color(isDark ? '#143824' : '#2E6F40');
-    const cMeadowLight = new THREE.Color(isDark ? '#1E4D2B' : '#4A8B4F');
+    const cMeadowLight = new THREE.Color(isDark ? '#1E4D2B' : '#4E9454');
     const cRock = new THREE.Color('#475569');
     const cRockDark = new THREE.Color('#334155');
+    const cRiverBed = new THREE.Color('#0E4E5E');
     const cIce = new THREE.Color('#BAE6FD');
     const cSnow = new THREE.Color('#F8FAFC');
     const cAutumn = new THREE.Color('#B45309');
@@ -400,20 +503,26 @@ const RealisticTerrain = ({ curve, totalLength, detailTex, isDark }) => {
       const sIdx = Math.min(samples, Math.max(0, Math.round(u * samples)));
       const tp = trackPts[sIdx];
       const latDist = Math.abs(vx - tp.x);
+      const signedLat = vx - tp.x;
 
       const n1 = fbm2D(vx * 0.025 + 10.5, vz * 0.025 + 4.2, 4);
       const n2 = fbm2D(vx * 0.08 + 2.1, vz * 0.08 + 9.8, 3);
-      let h = -0.75 + (n1 - 0.45) * 4.5;
+      let h = -0.35 + (n1 - 0.45) * 4.2;
 
-      if (u < 0.20) {
-        // Spring Green Meadow & River Valley
-        h += Math.sin(vx * 0.04) * 1.4 + n1 * 3.0;
+      if (u < 0.28) {
+        // Spring Green Village Valley + River Bridge Gorge (u ~ 0.15..0.23)
+        h += Math.sin(vx * 0.04) * 1.1 + n1 * 2.4;
+        // Steep scenic mountain wall on the left at u ~ 0.195 for the Waterfall
+        if (signedLat < -10) {
+          const cliff = smoothstep(-10, -28, signedLat) * Math.exp(-Math.pow((u - 0.195) / 0.055, 2)) * 16.0;
+          h += cliff;
+        }
         tmpCol.lerpColors(cMeadow, cMeadowLight, clampVal(n1 * 1.3, 0, 1));
-      } else if (u < 0.42) {
+      } else if (u < 0.44) {
         // Summer Mountains, Temples & Monsoon Canyon
-        const canyonWall = smoothstep(8.0, 42.0, latDist) * (14.5 + n1 * 18.0);
+        const canyonWall = smoothstep(13.5, 45.0, latDist) * (14.5 + n1 * 18.0);
         const crag = (n2 - 0.3) * 6.5;
-        h += canyonWall + crag * smoothstep(6.0, 20.0, latDist);
+        h += canyonWall + crag * smoothstep(11.0, 24.0, latDist);
         tmpCol.lerpColors(cRockDark, cRock, clampVal(n2 * 1.4, 0, 1));
         if (h < 3.5) tmpCol.lerp(cMeadow, 0.55);
       } else if (u < 0.56) {
@@ -434,21 +543,28 @@ const RealisticTerrain = ({ curve, totalLength, detailTex, isDark }) => {
         tmpCol.lerp(cSnow, snowBlend);
       } else if (u < 0.90) {
         // Night City Plain
-        h = -0.7;
+        h = -0.35;
         tmpCol.copy(cCityAsphalt);
       } else {
-        // Coastal Seabed (Under-the-Sea / Marine Drive)
+        // Coastal Seabed
         h = -2.1 + (n2 - 0.5) * 1.1;
         tmpCol.copy(cSeabed);
       }
 
-      // Carve clean railway corridor
-      const corridorMask = smoothstep(3.8, 12.5, latDist);
-      const trackFloor = Math.min(tp.y - 0.85, -0.75);
-      h = THREE.MathUtils.lerp(trackFloor, h, corridorMask);
-
-      if (latDist < 6.5 && u < 0.82) {
-        tmpCol.lerp(cRockDark, (1 - smoothstep(2.5, 6.5, latDist)) * 0.5);
+      // Carve clean railway & parallel highway corridor outside the river gorge
+      const riverGorgeMask = Math.exp(-Math.pow((u - 0.19) / 0.032, 2));
+      if (riverGorgeMask > 0.08 && signedLat > -15) {
+        // Carve deep river gorge right under both bridges
+        const gorgeFloor = -3.4;
+        h = THREE.MathUtils.lerp(h, gorgeFloor, riverGorgeMask);
+        tmpCol.lerp(cRiverBed, riverGorgeMask * 0.85);
+      } else {
+        // Normal corridor leveling under track & parallel highway (signedLat ~ 0 to +12)
+        const onHighwayCorridor = u < 0.42 && signedLat > -3.5 && signedLat < 13.5;
+        const corridorDist = onHighwayCorridor ? 0 : latDist;
+        const corridorMask = smoothstep(3.2, 11.5, corridorDist);
+        const trackFloor = Math.min(tp.y - 0.35, 0.25);
+        h = THREE.MathUtils.lerp(trackFloor, h, corridorMask);
       }
 
       pos.setY(i, h);
@@ -470,17 +586,19 @@ const RealisticTerrain = ({ curve, totalLength, detailTex, isDark }) => {
 };
 
 /**
- * Animated GLSL Ocean & Flowing Spring River Water
+ * Animated GLSL Water Surface (for Ocean & Wide River Under Bridges)
  */
-const RealisticOceanSurface = ({ center, isDark }) => {
+const AnimatedWaterPlane = ({ position, args = [180, 125], opacity = 0.65, deepHex = '#06374D', lightHex = '#73B2EB' }) => {
   const matRef = useRef(null);
   const uniforms = useMemo(
     () => ({
       uTime: { value: 0 },
-      uSunDir: { value: new THREE.Vector3(0.0, 0.22, -1.0).normalize() },
-      uDark: { value: isDark ? 1.0 : 0.0 },
+      uSunDir: { value: new THREE.Vector3(0.0, 0.28, -1.0).normalize() },
+      uDeep: { value: new THREE.Color(deepHex) },
+      uRefl: { value: new THREE.Color(lightHex) },
+      uOpacity: { value: opacity },
     }),
-    [isDark]
+    [deepHex, lightHex, opacity]
   );
 
   useFrame((state) => {
@@ -490,8 +608,8 @@ const RealisticOceanSurface = ({ center, isDark }) => {
   });
 
   return (
-    <mesh position={[center.x, 7.6, center.z]} rotation={[-Math.PI / 2, 0, 0]}>
-      <planeGeometry args={[180, 125, 48, 48]} />
+    <mesh position={position} rotation={[-Math.PI / 2, 0, 0]}>
+      <planeGeometry args={[args[0], args[1], 40, 40]} />
       <shaderMaterial
         ref={matRef}
         transparent
@@ -503,7 +621,7 @@ const RealisticOceanSurface = ({ center, isDark }) => {
           varying vec3 vWorldPos;
           void main() {
             vec3 p = position;
-            p.z += sin(p.x * 0.25 + uTime * 1.4) * 0.14 + cos(p.y * 0.32 - uTime * 1.1) * 0.12;
+            p.z += sin(p.x * 0.28 + uTime * 1.6) * 0.11 + cos(p.y * 0.35 - uTime * 1.2) * 0.09;
             vec4 wp = modelMatrix * vec4(p, 1.0);
             vWorldPos = wp.xyz;
             gl_Position = projectionMatrix * viewMatrix * wp;
@@ -512,25 +630,24 @@ const RealisticOceanSurface = ({ center, isDark }) => {
         fragmentShader={`
           uniform float uTime;
           uniform vec3 uSunDir;
-          uniform float uDark;
+          uniform vec3 uDeep;
+          uniform vec3 uRefl;
+          uniform float uOpacity;
           varying vec3 vWorldPos;
 
           void main() {
-            float wx = sin(vWorldPos.x * 0.7 + uTime * 1.8) * 0.08 + cos(vWorldPos.z * 1.1 - uTime * 1.3) * 0.05;
-            float wz = cos(vWorldPos.z * 0.8 + uTime * 1.5) * 0.08 + sin(vWorldPos.x * 1.2 + uTime * 1.2) * 0.05;
+            float wx = sin(vWorldPos.x * 0.8 + uTime * 2.1) * 0.08 + cos(vWorldPos.z * 1.2 - uTime * 1.4) * 0.05;
+            float wz = cos(vWorldPos.z * 0.9 + uTime * 1.7) * 0.08 + sin(vWorldPos.x * 1.3 + uTime * 1.3) * 0.05;
             vec3 N = normalize(vec3(wx, 1.0, wz));
             vec3 V = normalize(cameraPosition - vWorldPos);
-            float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+            float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
 
-            vec3 deepWater = vec3(0.02, 0.18, 0.30);
-            vec3 moonRefl = vec3(0.45, 0.65, 0.92);
-            vec3 waterCol = mix(deepWater, moonRefl, fresnel * 0.72);
-
+            vec3 waterCol = mix(uDeep, uRefl, fresnel * 0.72);
             vec3 H = normalize(normalize(uSunDir) + V);
-            float spec = pow(max(dot(N, H), 0.0), 96.0);
-            waterCol += vec3(0.85, 0.92, 1.0) * spec * 1.1;
+            float spec = pow(max(dot(N, H), 0.0), 84.0);
+            waterCol += vec3(0.88, 0.95, 1.0) * spec * 1.05;
 
-            gl_FragColor = vec4(waterCol, 0.56);
+            gl_FragColor = vec4(waterCol, uOpacity);
           }
         `}
       />
@@ -539,113 +656,331 @@ const RealisticOceanSurface = ({ center, isDark }) => {
 };
 
 /**
- * Animated GLSL Cascading Waterfall Sheet with Aerated Foam & Mist
+ * Animated GLSL Dual-Tier Cliff Waterfall overlooking the River & Bridges
  */
-const RealisticWaterfall = ({ position }) => {
-  const matRef = useRef(null);
+const RealisticWaterfall = ({ position, rotY = 0 }) => {
+  const matRef1 = useRef(null);
+  const matRef2 = useRef(null);
   const uniforms = useMemo(() => ({ uTime: { value: 0 } }), []);
 
   useFrame((state) => {
-    if (matRef.current) {
-      matRef.current.uniforms.uTime.value = state.clock.elapsedTime;
-    }
+    const t = state.clock.elapsedTime;
+    if (matRef1.current) matRef1.current.uniforms.uTime.value = t;
+    if (matRef2.current) matRef2.current.uniforms.uTime.value = t + 0.4;
   });
 
+  const makeShader = (ref) => (
+    <shaderMaterial
+      ref={ref}
+      transparent
+      side={THREE.DoubleSide}
+      depthWrite={false}
+      uniforms={uniforms}
+      vertexShader={`
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `}
+      fragmentShader={`
+        uniform float uTime;
+        varying vec2 vUv;
+        float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float noise(vec2 p) {
+          vec2 i = floor(p); vec2 f = fract(p);
+          vec2 u = f*f*(3.0-2.0*f);
+          return mix(mix(hash(i), hash(i+vec2(1.,0.)), u.x), mix(hash(i+vec2(0.,1.)), hash(i+vec2(1.,1.)), u.x), u.y);
+        }
+        void main() {
+          vec2 flowUv = vec2(vUv.x * 6.5, vUv.y * 5.0 + uTime * 2.8);
+          float n1 = noise(flowUv);
+          float n2 = noise(flowUv * 2.3 + vec2(0.0, uTime * 1.6));
+          float foam = smoothstep(0.38, 0.84, n1 * 0.65 + n2 * 0.45);
+          foam = max(foam, smoothstep(0.22, 0.0, vUv.y) * 0.9);
+          foam = max(foam, smoothstep(0.86, 1.0, vUv.y) * 0.78);
+          float edgeFade = smoothstep(0.0, 0.12, vUv.x) * smoothstep(1.0, 0.88, vUv.x);
+
+          vec3 waterBase = vec3(0.20, 0.72, 0.90);
+          vec3 foamCol = vec3(0.95, 0.99, 1.0);
+          vec3 col = mix(waterBase, foamCol, foam);
+          gl_FragColor = vec4(col, (0.68 + foam * 0.30) * edgeFade);
+        }
+      `}
+    />
+  );
+
   return (
-    <group position={position}>
-      <mesh position={[0, 7.0, 0]} castShadow receiveShadow>
-        <dodecahedronGeometry args={[6.8, 1]} />
+    <group position={position} rotation={[0, rotY, 0]}>
+      {/* Sculpted Mountain Cliff Mass */}
+      <mesh position={[0, 7.5, 0]} castShadow receiveShadow>
+        <dodecahedronGeometry args={[7.4, 1]} />
         <meshStandardMaterial color="#334155" roughness={0.94} />
       </mesh>
-      <mesh position={[-1.5, 11.2, 1.2]} castShadow>
-        <dodecahedronGeometry args={[4.8, 1]} />
+      <mesh position={[-1.4, 12.6, 1.5]} castShadow>
+        <dodecahedronGeometry args={[5.2, 1]} />
         <meshStandardMaterial color="#475569" roughness={0.92} />
       </mesh>
-      <mesh position={[0.4, 13.6, 0]}>
-        <cylinderGeometry args={[4.4, 5.2, 1.4, 12]} />
+      <mesh position={[0.2, 15.2, 0]}>
+        <cylinderGeometry args={[4.6, 5.5, 1.5, 12]} />
         <meshStandardMaterial color="#1E5631" roughness={0.9} />
       </mesh>
 
-      <mesh position={[4.1, 7.0, 0]} rotation={[0, Math.PI / 2, 0.12]}>
-        <planeGeometry args={[4.8, 14.2, 12, 24]} />
-        <shaderMaterial
-          ref={matRef}
-          transparent
-          side={THREE.DoubleSide}
-          depthWrite={false}
-          uniforms={uniforms}
-          vertexShader={`
-            varying vec2 vUv;
-            void main() {
-              vUv = uv;
-              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            }
-          `}
-          fragmentShader={`
-            uniform float uTime;
-            varying vec2 vUv;
-            float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-            float noise(vec2 p) {
-              vec2 i = floor(p); vec2 f = fract(p);
-              vec2 u = f*f*(3.0-2.0*f);
-              return mix(mix(hash(i), hash(i+vec2(1.,0.)), u.x), mix(hash(i+vec2(0.,1.)), hash(i+vec2(1.,1.)), u.x), u.y);
-            }
-            void main() {
-              vec2 flowUv = vec2(vUv.x * 6.0, vUv.y * 4.5 + uTime * 2.4);
-              float n1 = noise(flowUv);
-              float n2 = noise(flowUv * 2.2 + vec2(0.0, uTime * 1.4));
-              float foam = smoothstep(0.42, 0.85, n1 * 0.65 + n2 * 0.45);
-              foam = max(foam, smoothstep(0.18, 0.0, vUv.y) * 0.85);
-              foam = max(foam, smoothstep(0.88, 1.0, vUv.y) * 0.75);
-              float edgeFade = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
-
-              vec3 waterBase = vec3(0.22, 0.68, 0.84);
-              vec3 foamCol = vec3(0.92, 0.97, 1.0);
-              vec3 col = mix(waterBase, foamCol, foam);
-              gl_FragColor = vec4(col, (0.62 + foam * 0.32) * edgeFade);
-            }
-          `}
-        />
+      {/* Main Upper & Lower Cascading Waterfalls */}
+      <mesh position={[4.5, 10.8, 0]} rotation={[0, Math.PI / 2, 0.14]}>
+        <planeGeometry args={[5.4, 8.6, 10, 18]} />
+        {makeShader(matRef1)}
+      </mesh>
+      <mesh position={[5.6, 4.0, 0]} rotation={[0, Math.PI / 2, 0.18]}>
+        <planeGeometry args={[6.4, 9.2, 10, 18]} />
+        {makeShader(matRef2)}
       </mesh>
 
-      <mesh position={[6.8, 0.12, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <circleGeometry args={[7.2, 28]} />
-        <meshStandardMaterial
-          color="#0E7490"
-          roughness={0.12}
-          metalness={0.25}
-          transparent
-          opacity={0.88}
-        />
+      {/* Foaming Splash Pool & Mist Cloud */}
+      <mesh position={[7.0, 0.15, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <circleGeometry args={[7.5, 28]} />
+        <meshStandardMaterial color="#0E7490" roughness={0.12} metalness={0.28} transparent opacity={0.88} />
       </mesh>
-      <mesh position={[5.6, 0.9, 0]}>
-        <sphereGeometry args={[3.4, 14, 14]} />
-        <meshBasicMaterial color="#F1F5F9" transparent opacity={0.22} depthWrite={false} />
+      <mesh position={[6.5, 1.1, 0]}>
+        <sphereGeometry args={[3.8, 14, 14]} />
+        <meshBasicMaterial color="#F1F5F9" transparent opacity={0.24} depthWrite={false} />
       </mesh>
     </group>
   );
 };
 
 /**
- * Photorealistic 3D Luxury Streamliner ("Chronos Grand Love Express")
+ * Shared Bogie & Spinning Wheelset Helper (Reused cleanly across all 3 articulated coaches)
  */
-const ExpressTrainModel = ({ isDark, wheelsRef, envTex }) => {
-  const leadWheelOffsetsZ = [-2.05, -1.35, 1.05, 1.75];
-  const rearWheelOffsetsZ = [3.55, 4.25, 5.95, 6.65];
-  const bogieCentersZ = [-1.7, 1.4, 3.9, 6.3];
-  const car1WindowZ = [-1.45, -0.45, 0.55, 1.55];
-  const car2WindowZ = [-1.4, -0.45, 0.5, 1.45];
+const CoachBogieSet = ({ bogieZOffsets, axleZOffsets, wheelsGroupRef, envTex }) => (
+  <>
+    {bogieZOffsets.map((zBogie, bIdx) => (
+      <group key={`bogie-${bIdx}`} position={[0, 0.16, zBogie]}>
+        <mesh>
+          <boxGeometry args={[1.30, 0.09, 0.26]} />
+          <meshStandardMaterial color="#1E293B" metalness={0.88} roughness={0.3} />
+        </mesh>
+        {[-0.68, 0.68].map((xSide) => (
+          <group key={`bframe-${xSide}`} position={[xSide, 0.02, 0]}>
+            <mesh>
+              <boxGeometry args={[0.07, 0.11, 1.02]} />
+              <meshStandardMaterial color="#1E293B" metalness={0.86} roughness={0.32} envMap={envTex} />
+            </mesh>
+            {[-0.22, 0.22].map((zSpring) => (
+              <mesh key={`spr-${zSpring}`} position={[0, 0.06, zSpring]}>
+                <cylinderGeometry args={[0.038, 0.038, 0.09, 10]} />
+                <meshStandardMaterial color="#EAB308" metalness={0.94} roughness={0.18} envMap={envTex} />
+              </mesh>
+            ))}
+          </group>
+        ))}
+      </group>
+    ))}
 
+    <group ref={wheelsGroupRef}>
+      {axleZOffsets.map((zPos, idx) => (
+        <group key={`axle-${idx}`} position={[0, 0.14, zPos]}>
+          <mesh rotation={[0, 0, Math.PI / 2]}>
+            <cylinderGeometry args={[0.048, 0.048, 1.24, 12]} />
+            <meshStandardMaterial color="#334155" metalness={0.9} roughness={0.25} envMap={envTex} />
+          </mesh>
+          {[-0.58, 0.58].map((xWheel) => (
+            <group key={`w-${xWheel}`} position={[xWheel, 0, 0]}>
+              <mesh position={[Math.sign(xWheel) * 0.05, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
+                <cylinderGeometry args={[0.22, 0.22, 0.03, 20]} />
+                <meshStandardMaterial color="#475569" metalness={0.94} roughness={0.18} envMap={envTex} />
+              </mesh>
+              <mesh rotation={[0, 0, Math.PI / 2]}>
+                <cylinderGeometry args={[0.19, 0.19, 0.11, 20]} />
+                <meshStandardMaterial color="#94A3B8" metalness={0.96} roughness={0.14} envMap={envTex} />
+              </mesh>
+              <mesh rotation={[0, 0, Math.PI / 2]}>
+                <cylinderGeometry args={[0.14, 0.14, 0.12, 16]} />
+                <meshStandardMaterial color="#CBD5E1" metalness={0.92} roughness={0.22} envMap={envTex} />
+              </mesh>
+              <mesh rotation={[0, 0, Math.PI / 2]}>
+                <cylinderGeometry args={[0.07, 0.07, 0.135, 14]} />
+                <meshStandardMaterial color="#EAB308" metalness={0.94} roughness={0.16} envMap={envTex} />
+              </mesh>
+            </group>
+          ))}
+        </group>
+      ))}
+    </group>
+  </>
+);
+
+/**
+ * Reusable Luxury Passenger Coach Body Shell (Shared by Coaches 1, 2, and 3)
+ */
+const LuxuryCoachShell = ({
+  length = 4.45,
+  windowZPositions,
+  pillarZPositions,
+  isDark,
+  envTex,
+  hasSkylights = false,
+  hasDoors = true,
+}) => {
   const bodyColor = isDark ? '#F5ECEF' : '#FAF5F0';
   const lowerSkirtColor = '#4A081C';
   const trimColor = '#9F1239';
   const goldAccent = '#EAB308';
   const roofColor = '#5E0B24';
 
-  // Sculpted aerodynamic streamliner nose shell (extruded 2D side silhouette with smooth bevels)
+  return (
+    <>
+      <mesh position={[0, 0.23, 0]} castShadow receiveShadow>
+        <boxGeometry args={[1.34, 0.22, length]} />
+        <meshPhysicalMaterial
+          color={lowerSkirtColor}
+          metalness={0.58}
+          roughness={0.26}
+          clearcoat={0.75}
+          envMap={envTex}
+          envMapIntensity={1.25}
+        />
+      </mesh>
+      <mesh position={[0, 0.45, 0]} castShadow receiveShadow>
+        <boxGeometry args={[1.32, 0.24, length - 0.03]} />
+        <meshPhysicalMaterial
+          color={bodyColor}
+          metalness={0.22}
+          roughness={0.18}
+          clearcoat={0.95}
+          envMap={envTex}
+          envMapIntensity={1.4}
+        />
+      </mesh>
+
+      {[-0.668, 0.668].map((xS) => (
+        <React.Fragment key={`livery-${xS}`}>
+          <mesh position={[xS, 0.44, 0]}>
+            <boxGeometry args={[0.016, 0.11, length]} />
+            <meshPhysicalMaterial color={trimColor} metalness={0.42} roughness={0.18} clearcoat={0.9} envMap={envTex} />
+          </mesh>
+          <mesh position={[xS, 0.51, 0]}>
+            <boxGeometry args={[0.018, 0.022, length]} />
+            <meshStandardMaterial color={goldAccent} metalness={0.95} roughness={0.14} envMap={envTex} />
+          </mesh>
+          <mesh position={[xS, 0.37, 0]}>
+            <boxGeometry args={[0.018, 0.016, length]} />
+            <meshStandardMaterial color="#FDE047" metalness={0.92} roughness={0.16} envMap={envTex} />
+          </mesh>
+          {hasDoors && (
+            <>
+              <mesh position={[xS, 0.78, length * 0.43]}>
+                <boxGeometry args={[0.018, 0.86, 0.44]} />
+                <meshPhysicalMaterial color={trimColor} metalness={0.4} roughness={0.22} clearcoat={0.85} envMap={envTex} />
+              </mesh>
+              <mesh position={[xS + Math.sign(xS) * 0.014, 0.86, length * 0.43]}>
+                <boxGeometry args={[0.012, 0.34, 0.20]} />
+                <meshStandardMaterial color="#0F172A" roughness={0.12} metalness={0.9} envMap={envTex} />
+              </mesh>
+            </>
+          )}
+        </React.Fragment>
+      ))}
+
+      {windowZPositions.map((zWin, idx) => (
+        <group key={`win-${idx}`} position={[0, 0.86, zWin]}>
+          <mesh>
+            <boxGeometry args={[1.30, 0.56, 0.82]} />
+            <meshStandardMaterial color="#0F172A" roughness={0.35} metalness={0.7} />
+          </mesh>
+          <mesh>
+            <boxGeometry args={[1.22, 0.48, 0.74]} />
+            <meshStandardMaterial color="#FEF3C7" emissive="#F59E0B" emissiveIntensity={0.42} roughness={0.4} />
+          </mesh>
+          {[-0.654, 0.654].map((xG) => (
+            <mesh key={`g-${xG}`} position={[xG, 0, 0]}>
+              <boxGeometry args={[0.012, 0.50, 0.76]} />
+              <meshPhysicalMaterial
+                color="#1E293B"
+                transparent
+                opacity={0.34}
+                roughness={0.04}
+                clearcoat={1.0}
+                reflectivity={0.95}
+                envMap={envTex}
+                envMapIntensity={1.8}
+              />
+            </mesh>
+          ))}
+        </group>
+      ))}
+
+      {pillarZPositions.map((zP, idx) => (
+        <mesh key={`pil-${idx}`} position={[0, 0.86, zP]}>
+          <boxGeometry args={[1.32, 0.58, 0.14]} />
+          <meshPhysicalMaterial color={bodyColor} metalness={0.2} roughness={0.2} clearcoat={0.9} envMap={envTex} />
+        </mesh>
+      ))}
+
+      <mesh position={[0, 1.19, 0]}>
+        <boxGeometry args={[1.32, 0.10, length - 0.03]} />
+        <meshPhysicalMaterial color={bodyColor} metalness={0.2} roughness={0.2} clearcoat={0.9} envMap={envTex} />
+      </mesh>
+      {[-0.665, 0.665].map((xEave) => (
+        <mesh key={`eave-${xEave}`} position={[xEave, 1.15, 0]}>
+          <boxGeometry args={[0.018, 0.024, length]} />
+          <meshStandardMaterial color={goldAccent} metalness={0.95} roughness={0.14} envMap={envTex} />
+        </mesh>
+      ))}
+
+      <mesh position={[0, 1.23, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+        <cylinderGeometry args={[0.66, 0.66, length - 0.03, 24, 1, false, Math.PI / 2, Math.PI]} />
+        <meshPhysicalMaterial
+          color={roofColor}
+          metalness={0.45}
+          roughness={0.2}
+          clearcoat={0.9}
+          envMap={envTex}
+          envMapIntensity={1.45}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+
+      {hasSkylights &&
+        [-0.95, 0.05, 1.05].map((zSky, idx) => (
+          <mesh key={`skylight-${idx}`} position={[0, 1.26, zSky]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.67, 0.67, 0.56, 16, 1, false, Math.PI * 0.68, Math.PI * 0.64]} />
+            <meshBasicMaterial color="#FEF3C7" side={THREE.DoubleSide} />
+          </mesh>
+        ))}
+    </>
+  );
+};
+
+/**
+ * Articulated Accordion Gangway Connector
+ */
+const ArticulatedGangway = ({ envTex }) => (
+  <group position={[0, 0.74, 0]}>
+    {[-0.18, -0.06, 0.06, 0.18].map((zPleat, pIdx) => (
+      <mesh key={`pleat-${pIdx}`} position={[0, 0, zPleat]}>
+        <boxGeometry args={[1.06 + (pIdx % 2) * 0.06, 0.96 + (pIdx % 2) * 0.06, 0.075]} />
+        <meshStandardMaterial color="#111827" roughness={0.86} metalness={0.18} envMap={envTex} />
+      </mesh>
+    ))}
+    <mesh position={[0, -0.5, 0]}>
+      <boxGeometry args={[0.38, 0.12, 0.68]} />
+      <meshStandardMaterial color="#1E293B" metalness={0.9} roughness={0.3} />
+    </mesh>
+  </group>
+);
+
+/**
+ * Car 1: Sculpted Aerodynamic Lead Locomotive
+ */
+const LeadLocomotiveCar = ({ isDark, wheelsRef, envTex }) => {
+  const bodyColor = isDark ? '#F5ECEF' : '#FAF5F0';
+  const lowerSkirtColor = '#4A081C';
+  const trimColor = '#9F1239';
+  const goldAccent = '#EAB308';
+
   const noseGeo = useMemo(() => {
     const shape = new THREE.Shape();
-    // Side profile in (z, y) coordinates; rotated later so +x_shape maps to -z (forward)
     shape.moveTo(0, 0.20);
     shape.lineTo(0.85, 0.20);
     shape.quadraticCurveTo(1.22, 0.22, 1.24, 0.40);
@@ -662,7 +997,6 @@ const ExpressTrainModel = ({ isDark, wheelsRef, envTex }) => {
       bevelThickness: 0.09,
       curveSegments: 16,
     });
-    // Center along X (extrude depth) and orient +X_shape -> -Z (forward)
     extrude.translate(0, 0, -0.56);
     extrude.rotateY(Math.PI / 2);
     extrude.computeVertexNormals();
@@ -671,29 +1005,17 @@ const ExpressTrainModel = ({ isDark, wheelsRef, envTex }) => {
 
   return (
     <group>
-      {/* Warm interior cabin & exterior accents */}
-      <pointLight position={[0, 0.98, 0.1]} color="#FFD89B" intensity={2.1} distance={6.5} decay={2} />
-      <pointLight position={[0, 0.98, 5.0]} color="#FFE4A8" intensity={1.8} distance={6.0} decay={2} />
+      <pointLight position={[0, 0.98, 0.1]} color="#FFD89B" intensity={2.0} distance={6.5} decay={2} />
 
-      {/* ===================================================================== */}
-      {/* CAR 1: SCULPTED AERODYNAMIC LEAD OBSERVATION LOCOMOTIVE               */}
-      {/* ===================================================================== */}
+      <LuxuryCoachShell
+        length={4.68}
+        windowZPositions={[-1.45, -0.45, 0.55, 1.55]}
+        pillarZPositions={[-2.22, -0.95, 0.05, 1.05, 2.24]}
+        isDark={isDark}
+        envTex={envTex}
+      />
 
-      {/* Lower aerodynamic chassis & underframe skirt */}
-      <mesh position={[0, 0.23, 0.0]} castShadow receiveShadow>
-        <boxGeometry args={[1.34, 0.22, 4.75]} />
-        <meshPhysicalMaterial
-          color={lowerSkirtColor}
-          metalness={0.58}
-          roughness={0.26}
-          clearcoat={0.75}
-          clearcoatRoughness={0.18}
-          envMap={envTex}
-          envMapIntensity={1.25}
-        />
-      </mesh>
-
-      {/* Underbody equipment: air reservoirs & traction inverter box */}
+      {/* Underbody equipment */}
       <group position={[0, 0.13, -0.15]}>
         {[-0.36, 0.36].map((xTank) => (
           <mesh key={`tank-${xTank}`} position={[xTank, 0, 0]} rotation={[Math.PI / 2, 0, 0]}>
@@ -707,190 +1029,54 @@ const ExpressTrainModel = ({ isDark, wheelsRef, envTex }) => {
         </mesh>
       </group>
 
-      {/* Main pearl-ivory fuselage lower waist */}
-      <mesh position={[0, 0.45, 0.02]} castShadow receiveShadow>
-        <boxGeometry args={[1.32, 0.24, 4.66]} />
-        <meshPhysicalMaterial
-          color={bodyColor}
-          metalness={0.22}
-          roughness={0.18}
-          clearcoat={0.95}
-          clearcoatRoughness={0.1}
-          envMap={envTex}
-          envMapIntensity={1.4}
-        />
-      </mesh>
-
-      {/* Royal burgundy livery belt & champagne-gold double pinstripes */}
-      {[-0.668, 0.668].map((xSide) => (
-        <React.Fragment key={`car1-livery-${xSide}`}>
-          <mesh position={[xSide, 0.44, 0.02]}>
-            <boxGeometry args={[0.016, 0.11, 4.68]} />
-            <meshPhysicalMaterial color={trimColor} metalness={0.42} roughness={0.18} clearcoat={0.9} envMap={envTex} />
-          </mesh>
-          <mesh position={[xSide, 0.51, 0.02]}>
-            <boxGeometry args={[0.018, 0.022, 4.68]} />
-            <meshStandardMaterial color={goldAccent} metalness={0.95} roughness={0.14} envMap={envTex} envMapIntensity={1.5} />
-          </mesh>
-          <mesh position={[xSide, 0.37, 0.02]}>
-            <boxGeometry args={[0.018, 0.016, 4.68]} />
-            <meshStandardMaterial color="#FDE047" metalness={0.92} roughness={0.16} envMap={envTex} />
-          </mesh>
-          {/* Boarding doors at rear of Car 1 */}
-          <mesh position={[xSide, 0.78, 2.04]}>
-            <boxGeometry args={[0.018, 0.86, 0.46]} />
-            <meshPhysicalMaterial color={trimColor} metalness={0.4} roughness={0.22} clearcoat={0.85} envMap={envTex} />
-          </mesh>
-          <mesh position={[xSide + Math.sign(xSide) * 0.014, 0.86, 2.04]}>
-            <boxGeometry args={[0.012, 0.34, 0.22]} />
-            <meshStandardMaterial color="#0F172A" roughness={0.12} metalness={0.9} envMap={envTex} />
-          </mesh>
-          <mesh position={[xSide + Math.sign(xSide) * 0.02, 0.74, 1.84]}>
-            <cylinderGeometry args={[0.01, 0.01, 0.48, 8]} />
-            <meshStandardMaterial color="#F8FAFC" metalness={0.98} roughness={0.08} envMap={envTex} />
-          </mesh>
-        </React.Fragment>
-      ))}
-
-      {/* Interior plush carpet & walnut floor */}
-      <mesh position={[0, 0.35, 0.0]}>
-        <boxGeometry args={[1.24, 0.03, 4.5]} />
-        <meshStandardMaterial color="#2A121C" roughness={0.82} />
-      </mesh>
-      <mesh position={[0, 0.37, 0.0]}>
-        <boxGeometry args={[0.42, 0.012, 4.3]} />
-        <meshStandardMaterial color="#9F1239" roughness={0.9} />
-      </mesh>
-
-      {/* Panoramic Window Bays & Warm Interior Lounge (Car 1) */}
-      {car1WindowZ.map((zWin, idx) => (
-        <group key={`c1-win-${idx}`} position={[0, 0.86, zWin]}>
-          {/* Dark anodized window frame */}
-          <mesh>
-            <boxGeometry args={[1.30, 0.56, 0.86]} />
-            <meshStandardMaterial color="#0F172A" roughness={0.35} metalness={0.7} />
-          </mesh>
-          {/* Warm glowing interior cabin backdrop */}
-          <mesh>
-            <boxGeometry args={[1.22, 0.48, 0.78]} />
-            <meshStandardMaterial
-              color="#FEF3C7"
-              emissive="#F59E0B"
-              emissiveIntensity={0.42}
-              roughness={0.4}
-            />
-          </mesh>
-          {/* Side flush tinted clearcoat glass */}
-          {[-0.654, 0.654].map((xG) => (
-            <mesh key={`g-${xG}`} position={[xG, 0, 0]}>
-              <boxGeometry args={[0.012, 0.50, 0.80]} />
-              <meshPhysicalMaterial
-                color="#1E293B"
-                transparent
-                opacity={0.34}
-                roughness={0.04}
-                metalness={0.2}
-                clearcoat={1.0}
-                reflectivity={0.95}
-                envMap={envTex}
-                envMapIntensity={1.8}
-              />
-            </mesh>
-          ))}
-        </group>
-      ))}
-
-      {/* Body structural pillars & upper header band (Car 1) */}
-      {[-2.22, -0.95, 0.05, 1.05, 2.24].map((zP, idx) => (
-        <mesh key={`c1-pil-${idx}`} position={[0, 0.86, zP]}>
-          <boxGeometry args={[1.32, 0.58, 0.14]} />
-          <meshPhysicalMaterial color={bodyColor} metalness={0.2} roughness={0.2} clearcoat={0.9} envMap={envTex} />
-        </mesh>
-      ))}
-      <mesh position={[0, 1.19, 0.02]}>
-        <boxGeometry args={[1.32, 0.10, 4.66]} />
-        <meshPhysicalMaterial color={bodyColor} metalness={0.2} roughness={0.2} clearcoat={0.9} envMap={envTex} />
-      </mesh>
-      {[-0.665, 0.665].map((xEave) => (
-        <mesh key={`eave-${xEave}`} position={[xEave, 1.15, 0.02]}>
-          <boxGeometry args={[0.018, 0.024, 4.68]} />
-          <meshStandardMaterial color={goldAccent} metalness={0.95} roughness={0.14} envMap={envTex} />
-        </mesh>
-      ))}
-
-      {/* Arched contoured roof (Car 1) */}
-      <mesh position={[0, 1.23, 0.02]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-        <cylinderGeometry args={[0.66, 0.66, 4.66, 28, 1, false, Math.PI / 2, Math.PI]} />
-        <meshPhysicalMaterial
-          color={roofColor}
-          metalness={0.45}
-          roughness={0.2}
-          clearcoat={0.9}
-          clearcoatRoughness={0.14}
-          envMap={envTex}
-          envMapIntensity={1.45}
-          side={THREE.DoubleSide}
-        />
-      </mesh>
-
-      {/* Aerodynamic Sculpted Nose Cone Assembly (front at z = -2.30 -> -3.55) */}
+      {/* Aerodynamic Nose Cone */}
       <group position={[0, 0.0, -2.31]}>
-        {/* Sculpted smooth extruded nose shell */}
         <mesh geometry={noseGeo} castShadow receiveShadow>
           <meshPhysicalMaterial
             color={bodyColor}
             metalness={0.24}
             roughness={0.16}
             clearcoat={0.95}
-            clearcoatRoughness={0.08}
             envMap={envTex}
             envMapIntensity={1.55}
           />
         </mesh>
-
-        {/* Burgundy nose speed-stripe */}
         <mesh position={[0, 0.34, -0.62]} rotation={[0.42, 0, 0]}>
           <boxGeometry args={[0.52, 0.16, 1.15]} />
           <meshPhysicalMaterial color={trimColor} metalness={0.45} roughness={0.18} clearcoat={0.95} envMap={envTex} />
         </mesh>
-
-        {/* Swept smoked-glass cab windshield */}
+        {/* Transparent Smoked Cab Windshield */}
         <mesh position={[0, 0.90, -0.34]} rotation={[-0.78, 0, 0]}>
           <boxGeometry args={[1.06, 0.46, 0.04]} />
           <meshPhysicalMaterial
             color="#0F172A"
+            transparent
+            opacity={0.28}
             roughness={0.05}
-            metalness={0.35}
+            metalness={0.3}
             clearcoat={1.0}
             reflectivity={0.95}
             envMap={envTex}
-            envMapIntensity={1.9}
           />
         </mesh>
-        {/* Gold windshield brow trim */}
         <mesh position={[0, 1.09, -0.14]} rotation={[-0.78, 0, 0]}>
           <boxGeometry args={[1.10, 0.03, 0.05]} />
           <meshStandardMaterial color={goldAccent} metalness={0.95} roughness={0.14} envMap={envTex} />
         </mesh>
-
-        {/* Upper cab destination marker light */}
         <mesh position={[0, 1.15, -0.06]}>
           <boxGeometry args={[0.32, 0.05, 0.06]} />
           <meshBasicMaterial color="#FEF08A" />
         </mesh>
-
-        {/* Lower aerodynamic snowplow / cowcatcher skirt */}
         <mesh position={[0, 0.16, -0.92]} rotation={[0.38, 0, 0]} castShadow>
           <boxGeometry args={[1.22, 0.18, 0.62]} />
           <meshPhysicalMaterial color={lowerSkirtColor} metalness={0.55} roughness={0.25} clearcoat={0.75} envMap={envTex} />
         </mesh>
-        {/* Front coupler */}
         <mesh position={[0, 0.14, -1.24]}>
           <boxGeometry args={[0.18, 0.12, 0.22]} />
           <meshStandardMaterial color="#1E293B" metalness={0.9} roughness={0.35} />
         </mesh>
 
-        {/* Front Gold Winged Crest Emblem */}
+        {/* Front Emblem */}
         <group position={[0, 0.48, -1.22]}>
           <mesh rotation={[Math.PI / 2, 0, 0]}>
             <cylinderGeometry args={[0.11, 0.11, 0.03, 20]} />
@@ -902,7 +1088,7 @@ const ExpressTrainModel = ({ isDark, wheelsRef, envTex }) => {
           </mesh>
         </group>
 
-        {/* Dual Recessed Projector Headlights + Volumetric Cones */}
+        {/* Dual Projector Headlights + Volumetric Cones */}
         {[-0.42, 0.42].map((x) => (
           <group key={`headlight-${x}`} position={[x, 0.42, -1.06]}>
             <mesh rotation={[Math.PI / 2, 0, 0]}>
@@ -915,44 +1101,22 @@ const ExpressTrainModel = ({ isDark, wheelsRef, envTex }) => {
             </mesh>
             <mesh position={[0, -0.15, -2.85]} rotation={[Math.PI / 2 + 0.06, 0, 0]}>
               <coneGeometry args={[0.88, 5.5, 16, 1, true]} />
-              <meshBasicMaterial
-                color="#FEF3C7"
-                transparent
-                opacity={0.14}
-                depthWrite={false}
-                side={THREE.DoubleSide}
-              />
+              <meshBasicMaterial color="#FEF3C7" transparent opacity={0.12} depthWrite={false} side={THREE.DoubleSide} />
             </mesh>
           </group>
         ))}
       </group>
 
-      {/* Roof HVAC Pods */}
+      {/* Roof HVAC & Pantograph */}
       {[-0.95, 1.15].map((zPos, i) => (
         <group key={`hvac-${i}`} position={[0, 1.36, zPos]}>
           <mesh>
             <boxGeometry args={[0.74, 0.11, 0.84]} />
             <meshPhysicalMaterial color={lowerSkirtColor} metalness={0.5} roughness={0.26} clearcoat={0.7} envMap={envTex} />
           </mesh>
-          {[-0.22, 0, 0.22].map((zVent) => (
-            <mesh key={`vent-${zVent}`} position={[0, 0.06, zVent]}>
-              <boxGeometry args={[0.56, 0.015, 0.08]} />
-              <meshStandardMaterial color="#0F172A" metalness={0.9} />
-            </mesh>
-          ))}
         </group>
       ))}
-
-      {/* Articulated Diamond Pantograph */}
       <group position={[0, 1.42, 0.15]}>
-        {[-0.28, 0.28].map((xIns) =>
-          [-0.18, 0.18].map((zIns) => (
-            <mesh key={`ins-${xIns}-${zIns}`} position={[xIns, 0.04, zIns]}>
-              <cylinderGeometry args={[0.032, 0.042, 0.08, 10]} />
-              <meshStandardMaterial color="#94A3B8" metalness={0.75} roughness={0.28} />
-            </mesh>
-          ))
-        )}
         <mesh position={[0, 0.18, -0.14]} rotation={[0.58, 0, 0]}>
           <boxGeometry args={[0.04, 0.44, 0.04]} />
           <meshStandardMaterial color={goldAccent} metalness={0.94} roughness={0.16} envMap={envTex} />
@@ -965,229 +1129,123 @@ const ExpressTrainModel = ({ isDark, wheelsRef, envTex }) => {
           <boxGeometry args={[0.92, 0.04, 0.1]} />
           <meshStandardMaterial color="#FEF08A" metalness={0.95} roughness={0.14} envMap={envTex} />
         </mesh>
-        {[-0.46, 0.46].map((xTip) => (
-          <mesh key={`tip-${xTip}`} position={[xTip, 0.34, 0]} rotation={[0, 0, Math.sign(xTip) * 0.4]}>
-            <boxGeometry args={[0.08, 0.03, 0.08]} />
-            <meshStandardMaterial color={goldAccent} metalness={0.92} envMap={envTex} />
-          </mesh>
-        ))}
       </group>
 
-      {/* ===================================================================== */}
-      {/* ARTICULATED INTER-COACH ACCORDION GANGWAY                           */}
-      {/* ===================================================================== */}
-      <group position={[0, 0.74, 2.58]}>
-        {[-0.18, -0.06, 0.06, 0.18].map((zPleat, pIdx) => (
-          <mesh key={`pleat-${pIdx}`} position={[0, 0, zPleat]}>
-            <boxGeometry args={[1.06 + (pIdx % 2) * 0.06, 0.96 + (pIdx % 2) * 0.06, 0.075]} />
-            <meshStandardMaterial color="#111827" roughness={0.86} metalness={0.18} />
-          </mesh>
-        ))}
-        <mesh position={[0, -0.5, 0]}>
-          <boxGeometry args={[0.38, 0.12, 0.68]} />
-          <meshStandardMaterial color="#1E293B" metalness={0.9} roughness={0.3} />
-        </mesh>
-      </group>
+      <CoachBogieSet
+        bogieZOffsets={[-1.65, 1.45]}
+        axleZOffsets={[-2.0, -1.3, 1.1, 1.8]}
+        wheelsGroupRef={wheelsRef}
+        envTex={envTex}
+      />
+    </group>
+  );
+};
 
-      {/* ===================================================================== */}
-      {/* CAR 2: PANORAMIC VISTA-DOME & BOAT-TAIL LOUNGE                        */}
-      {/* ===================================================================== */}
-      <group position={[0, 0, 5.05]}>
-        <mesh position={[0, 0.23, 0]} castShadow receiveShadow>
-          <boxGeometry args={[1.34, 0.22, 4.45]} />
-          <meshPhysicalMaterial color={lowerSkirtColor} metalness={0.58} roughness={0.26} clearcoat={0.75} envMap={envTex} envMapIntensity={1.25} />
-        </mesh>
-        <mesh position={[0, 0.45, 0]} castShadow>
-          <boxGeometry args={[1.32, 0.24, 4.42]} />
-          <meshPhysicalMaterial color={bodyColor} metalness={0.22} roughness={0.18} clearcoat={0.95} envMap={envTex} envMapIntensity={1.4} />
-        </mesh>
+/**
+ * Car 2: Middle Luxury Dining & Lounge Coach
+ */
+const MiddleDiningCar = ({ isDark, wheelsRef, envTex }) => (
+  <group>
+    <pointLight position={[0, 0.98, 0]} color="#FFE4A8" intensity={1.6} distance={5.5} decay={2} />
+    <LuxuryCoachShell
+      length={4.45}
+      windowZPositions={[-1.4, -0.45, 0.5, 1.45]}
+      pillarZPositions={[-1.95, -0.92, 0.02, 0.98, 1.98]}
+      isDark={isDark}
+      envTex={envTex}
+      hasSkylights
+    />
+    <CoachBogieSet
+      bogieZOffsets={[-1.4, 1.4]}
+      axleZOffsets={[-1.75, -1.05, 1.05, 1.75]}
+      wheelsGroupRef={wheelsRef}
+      envTex={envTex}
+    />
+  </group>
+);
 
-        {[-0.668, 0.668].map((xS) => (
-          <React.Fragment key={`c2-livery-${xS}`}>
-            <mesh position={[xS, 0.44, 0]}>
-              <boxGeometry args={[0.016, 0.11, 4.44]} />
-              <meshPhysicalMaterial color={trimColor} metalness={0.42} roughness={0.18} clearcoat={0.9} envMap={envTex} />
-            </mesh>
-            <mesh position={[xS, 0.51, 0]}>
-              <boxGeometry args={[0.018, 0.022, 4.44]} />
-              <meshStandardMaterial color={goldAccent} metalness={0.95} roughness={0.14} envMap={envTex} />
-            </mesh>
-          </React.Fragment>
-        ))}
+/**
+ * Car 3: Boat-Tail Vista-Dome Observation Coach
+ */
+const ObservationTailCar = ({ isDark, wheelsRef, envTex }) => {
+  const bodyColor = isDark ? '#F5ECEF' : '#FAF5F0';
+  const trimColor = '#9F1239';
+  const goldAccent = '#EAB308';
 
-        {/* Car 2 Panoramic Window Bays */}
-        {car2WindowZ.map((zWin, idx) => (
-          <group key={`c2-win-${idx}`} position={[0, 0.86, zWin]}>
-            <mesh>
-              <boxGeometry args={[1.30, 0.56, 0.82]} />
-              <meshStandardMaterial color="#0F172A" roughness={0.35} metalness={0.7} />
-            </mesh>
-            <mesh>
-              <boxGeometry args={[1.22, 0.48, 0.74]} />
-              <meshStandardMaterial
-                color="#FEF3C7"
-                emissive="#F59E0B"
-                emissiveIntensity={0.42}
-                roughness={0.4}
-              />
-            </mesh>
-            {[-0.654, 0.654].map((xG) => (
-              <mesh key={`c2-g-${xG}`} position={[xG, 0, 0]}>
-                <boxGeometry args={[0.012, 0.50, 0.76]} />
-                <meshPhysicalMaterial
-                  color="#1E293B"
-                  transparent
-                  opacity={0.34}
-                  roughness={0.04}
-                  clearcoat={1.0}
-                  reflectivity={0.95}
-                  envMap={envTex}
-                  envMapIntensity={1.8}
-                />
-              </mesh>
-            ))}
-          </group>
-        ))}
+  return (
+    <group>
+      <pointLight position={[0, 0.98, 0]} color="#FFE4A8" intensity={1.7} distance={5.8} decay={2} />
+      <LuxuryCoachShell
+        length={4.42}
+        windowZPositions={[-1.4, -0.45, 0.5, 1.45]}
+        pillarZPositions={[-1.95, -0.92, 0.02, 0.98, 1.98]}
+        isDark={isDark}
+        envTex={envTex}
+        hasSkylights
+        hasDoors={false}
+      />
 
-        {[-1.95, -0.92, 0.02, 0.98, 1.98].map((zP, idx) => (
-          <mesh key={`c2-pil-${idx}`} position={[0, 0.86, zP]}>
-            <boxGeometry args={[1.32, 0.58, 0.14]} />
-            <meshPhysicalMaterial color={bodyColor} metalness={0.2} roughness={0.2} clearcoat={0.9} envMap={envTex} />
-          </mesh>
-        ))}
-        <mesh position={[0, 1.19, 0]}>
-          <boxGeometry args={[1.32, 0.10, 4.42]} />
+      {/* Rear Boat-Tail Observation Deck */}
+      <group position={[0, 0, 2.2]}>
+        <mesh position={[0, 0.68, 0]}>
+          <cylinderGeometry args={[0.65, 0.65, 0.98, 22, 1, false, 0, Math.PI]} />
           <meshPhysicalMaterial color={bodyColor} metalness={0.2} roughness={0.2} clearcoat={0.9} envMap={envTex} />
         </mesh>
-
-        {/* Contoured Arched Roof + Vista-Dome Skylights */}
-        <mesh position={[0, 1.23, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-          <cylinderGeometry args={[0.66, 0.66, 4.42, 24, 1, false, Math.PI / 2, Math.PI]} />
-          <meshPhysicalMaterial color={roofColor} metalness={0.45} roughness={0.2} clearcoat={0.9} envMap={envTex} envMapIntensity={1.45} side={THREE.DoubleSide} />
+        <mesh position={[0, 0.68, 0.02]}>
+          <cylinderGeometry args={[0.66, 0.66, 0.18, 22, 1, false, 0, Math.PI]} />
+          <meshPhysicalMaterial color={trimColor} metalness={0.42} roughness={0.18} clearcoat={0.9} envMap={envTex} />
         </mesh>
-        {[-0.95, 0.05, 1.05].map((zSky, idx) => (
-          <mesh key={`skylight-${idx}`} position={[0, 1.26, zSky]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.67, 0.67, 0.56, 16, 1, false, Math.PI * 0.68, Math.PI * 0.64]} />
-            <meshBasicMaterial color="#FEF3C7" side={THREE.DoubleSide} />
-          </mesh>
-        ))}
-
-        {/* Rear Boat-Tail Observation Deck */}
-        <group position={[0, 0, 2.2]}>
-          <mesh position={[0, 0.68, 0]}>
-            <cylinderGeometry args={[0.65, 0.65, 0.98, 22, 1, false, 0, Math.PI]} />
-            <meshPhysicalMaterial color={bodyColor} metalness={0.2} roughness={0.2} clearcoat={0.9} envMap={envTex} />
-          </mesh>
-          <mesh position={[0, 0.68, 0.02]}>
-            <cylinderGeometry args={[0.66, 0.66, 0.18, 22, 1, false, 0, Math.PI]} />
-            <meshPhysicalMaterial color={trimColor} metalness={0.42} roughness={0.18} clearcoat={0.9} envMap={envTex} />
-          </mesh>
-          <mesh position={[0, 0.62, 0.42]} rotation={[0, 0, Math.PI / 2]}>
-            <cylinderGeometry args={[0.02, 0.02, 1.06, 12]} />
+        <mesh position={[0, 0.62, 0.42]} rotation={[0, 0, Math.PI / 2]}>
+          <cylinderGeometry args={[0.02, 0.02, 1.06, 12]} />
+          <meshStandardMaterial color={goldAccent} metalness={0.96} roughness={0.12} envMap={envTex} />
+        </mesh>
+        {[-0.45, -0.22, 0, 0.22, 0.45].map((xStanchion) => (
+          <mesh key={`stanchion-${xStanchion}`} position={[xStanchion, 0.44, 0.42]}>
+            <cylinderGeometry args={[0.015, 0.015, 0.36, 8]} />
             <meshStandardMaterial color={goldAccent} metalness={0.96} roughness={0.12} envMap={envTex} />
           </mesh>
-          {[-0.45, -0.22, 0, 0.22, 0.45].map((xStanchion) => (
-            <mesh key={`stanchion-${xStanchion}`} position={[xStanchion, 0.44, 0.42]}>
-              <cylinderGeometry args={[0.015, 0.015, 0.36, 8]} />
-              <meshStandardMaterial color={goldAccent} metalness={0.96} roughness={0.12} envMap={envTex} />
-            </mesh>
-          ))}
+        ))}
 
-          {/* Illuminated Tail-Drum Crest */}
-          <group position={[0, 0.52, 0.46]}>
-            <mesh>
-              <cylinderGeometry args={[0.18, 0.18, 0.04, 22]} />
-              <meshStandardMaterial color="#1E1B24" metalness={0.85} />
-            </mesh>
-            <mesh position={[0, 0, 0.022]} rotation={[Math.PI / 2, 0, 0]}>
-              <torusGeometry args={[0.17, 0.018, 10, 24]} />
-              <meshBasicMaterial color="#E11D48" />
-            </mesh>
-            <mesh position={[0, 0, 0.022]}>
-              <circleGeometry args={[0.15, 22]} />
-              <meshBasicMaterial color="#FFF1F2" />
-            </mesh>
-            <mesh position={[0, 0, 0.028]}>
-              <circleGeometry args={[0.11, 20]} />
-              <meshBasicMaterial color="#F59E0B" />
-            </mesh>
-          </group>
-
-          {[-0.48, 0.48].map((x) => (
-            <group key={`tail-lamp-${x}`} position={[x, 0.54, 0.28]}>
-              <mesh rotation={[Math.PI / 2, 0, 0]}>
-                <cylinderGeometry args={[0.065, 0.065, 0.05, 12]} />
-                <meshStandardMaterial color="#1E293B" metalness={0.9} />
-              </mesh>
-              <mesh position={[0, 0, 0.03]} rotation={[Math.PI / 2, 0, 0]}>
-                <cylinderGeometry args={[0.05, 0.05, 0.02, 12]} />
-                <meshBasicMaterial color="#FF1E42" />
-              </mesh>
-            </group>
-          ))}
-        </group>
-      </group>
-
-      {/* ===================================================================== */}
-      {/* STATIC BOGIE TRUCKS & SUSPENSION SPRINGS (DO NOT ROTATE WITH AXLES)   */}
-      {/* ===================================================================== */}
-      {bogieCentersZ.map((zBogie, bIdx) => (
-        <group key={`bogie-${bIdx}`} position={[0, 0.16, zBogie]}>
-          {/* Central bolster beam */}
+        {/* Tail Crest & Lamps */}
+        <group position={[0, 0.52, 0.46]}>
           <mesh>
-            <boxGeometry args={[1.30, 0.09, 0.26]} />
-            <meshStandardMaterial color="#1E293B" metalness={0.88} roughness={0.3} />
+            <cylinderGeometry args={[0.18, 0.18, 0.04, 22]} />
+            <meshStandardMaterial color="#1E1B24" metalness={0.85} />
           </mesh>
-          {[-0.68, 0.68].map((xSide) => (
-            <group key={`bframe-${xSide}`} position={[xSide, 0.02, 0]}>
-              <mesh>
-                <boxGeometry args={[0.07, 0.11, 1.02]} />
-                <meshStandardMaterial color="#1E293B" metalness={0.86} roughness={0.32} envMap={envTex} />
-              </mesh>
-              {[-0.22, 0.22].map((zSpring) => (
-                <mesh key={`spr-${zSpring}`} position={[0, 0.06, zSpring]}>
-                  <cylinderGeometry args={[0.038, 0.038, 0.09, 10]} />
-                  <meshStandardMaterial color={goldAccent} metalness={0.94} roughness={0.18} envMap={envTex} />
-                </mesh>
-              ))}
-            </group>
-          ))}
+          <mesh position={[0, 0, 0.022]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.17, 0.018, 10, 24]} />
+            <meshBasicMaterial color="#E11D48" />
+          </mesh>
+          <mesh position={[0, 0, 0.022]}>
+            <circleGeometry args={[0.15, 22]} />
+            <meshBasicMaterial color="#FFF1F2" />
+          </mesh>
+          <mesh position={[0, 0, 0.028]}>
+            <circleGeometry args={[0.11, 20]} />
+            <meshBasicMaterial color="#F59E0B" />
+          </mesh>
         </group>
-      ))}
 
-      {/* ===================================================================== */}
-      {/* SPINNING STEEL WHEELSETS & AXLES                                      */}
-      {/* ===================================================================== */}
-      <group ref={wheelsRef}>
-        {[...leadWheelOffsetsZ, ...rearWheelOffsetsZ].map((zPos, idx) => (
-          <group key={`axle-${idx}`} position={[0, 0.14, zPos]}>
-            <mesh rotation={[0, 0, Math.PI / 2]}>
-              <cylinderGeometry args={[0.048, 0.048, 1.24, 12]} />
-              <meshStandardMaterial color="#334155" metalness={0.9} roughness={0.25} envMap={envTex} />
+        {[-0.48, 0.48].map((x) => (
+          <group key={`tail-lamp-${x}`} position={[x, 0.54, 0.28]}>
+            <mesh rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[0.065, 0.065, 0.05, 12]} />
+              <meshStandardMaterial color="#1E293B" metalness={0.9} />
             </mesh>
-            {[-0.58, 0.58].map((xWheel) => (
-              <group key={`w-${xWheel}`} position={[xWheel, 0, 0]}>
-                <mesh position={[Math.sign(xWheel) * 0.05, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
-                  <cylinderGeometry args={[0.22, 0.22, 0.03, 20]} />
-                  <meshStandardMaterial color="#475569" metalness={0.94} roughness={0.18} envMap={envTex} />
-                </mesh>
-                <mesh rotation={[0, 0, Math.PI / 2]}>
-                  <cylinderGeometry args={[0.19, 0.19, 0.11, 20]} />
-                  <meshStandardMaterial color="#94A3B8" metalness={0.96} roughness={0.14} envMap={envTex} />
-                </mesh>
-                <mesh rotation={[0, 0, Math.PI / 2]}>
-                  <cylinderGeometry args={[0.14, 0.14, 0.12, 16]} />
-                  <meshStandardMaterial color="#CBD5E1" metalness={0.92} roughness={0.22} envMap={envTex} />
-                </mesh>
-                <mesh rotation={[0, 0, Math.PI / 2]}>
-                  <cylinderGeometry args={[0.07, 0.07, 0.135, 14]} />
-                  <meshStandardMaterial color={goldAccent} metalness={0.94} roughness={0.16} envMap={envTex} />
-                </mesh>
-              </group>
-            ))}
+            <mesh position={[0, 0, 0.03]} rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[0.05, 0.05, 0.02, 12]} />
+              <meshBasicMaterial color="#FF1E42" />
+            </mesh>
           </group>
         ))}
       </group>
+
+      <CoachBogieSet
+        bogieZOffsets={[-1.4, 1.35]}
+        axleZOffsets={[-1.75, -1.05, 1.0, 1.7]}
+        wheelsGroupRef={wheelsRef}
+        envTex={envTex}
+      />
     </group>
   );
 };
@@ -1298,7 +1356,6 @@ const TracksideImageBoard3D = ({
           });
         }}
       >
-        {/* Dual Support Posts */}
         {[-0.85, 0.85].map((xPost) => (
           <mesh key={`tb-post-${xPost}`} position={[xPost, -0.82, 0]}>
             <cylinderGeometry args={[0.04, 0.05, 1.65, 10]} />
@@ -1306,7 +1363,6 @@ const TracksideImageBoard3D = ({
           </mesh>
         ))}
 
-        {/* Metallic Frame Housing */}
         <mesh castShadow>
           <boxGeometry args={[2.3, 1.62, 0.1]} />
           <meshPhysicalMaterial
@@ -1321,7 +1377,6 @@ const TracksideImageBoard3D = ({
           />
         </mesh>
 
-        {/* Overhead Gallery Canopy & Warm Light Strip */}
         <mesh position={[0, 0.86, 0]}>
           <boxGeometry args={[2.05, 0.055, 0.22]} />
           <meshStandardMaterial color="#70112C" metalness={0.88} roughness={0.22} envMap={envTex} />
@@ -1331,7 +1386,6 @@ const TracksideImageBoard3D = ({
           <meshBasicMaterial color="#FEF08A" />
         </mesh>
 
-        {/* Front Face: Photo + Optional Caption */}
         <mesh position={[0, 0, 0.055]}>
           <planeGeometry args={[2.14, 1.46]} />
           <meshBasicMaterial color="#0D060C" side={THREE.DoubleSide} />
@@ -1356,7 +1410,6 @@ const TracksideImageBoard3D = ({
           </Text>
         )}
 
-        {/* Back Face: Photo + Optional Caption */}
         <group rotation={[0, Math.PI, 0]}>
           <mesh position={[0, 0, 0.055]}>
             <planeGeometry args={[2.14, 1.46]} />
@@ -1426,7 +1479,6 @@ const StationPlatform3D = ({
             <planeGeometry args={[2.95, 1.56]} />
             <meshBasicMaterial color="#0D060C" side={THREE.DoubleSide} />
           </mesh>
-          {/* Left Framed Image */}
           <mesh position={[-0.72, 0, 0.07]}>
             <planeGeometry args={[1.28, 1.28]} />
             <meshBasicMaterial color="#F59E0B" side={THREE.DoubleSide} />
@@ -1437,7 +1489,6 @@ const StationPlatform3D = ({
             height={1.2}
             position={[-0.72, 0, 0.08]}
           />
-          {/* Right Text Column */}
           <Text
             position={[0.66, 0.44, 0.08]}
             fontSize={0.11}
@@ -1624,97 +1675,272 @@ const StationPlatform3D = ({
 };
 
 /**
- * Full World Landmarks, 4 Seasons & Weather Systems:
- * - Spring Greenery, Blossom Trees, Village Cottages, Flowing River & Waterfall (u: 0.00 - 0.20)
- * - Summer Mountains, Sacred Temples & Monsoon Rainfall (u: 0.20 - 0.42)
- * - Autumn Maple Forest & Falling Leaves (u: 0.42 - 0.56)
- * - Golden Desert Dunes, Oasis & Pyramids (u: 0.56 - 0.68)
- * - Winter Glacial Ice Mountains & Snowfall (u: 0.68 - 0.82)
- * - Starry Night City Skyline (u: 0.82 - 0.90)
- * - Marine Drive & Under-the-Sea Glass Tunnel (u: 0.90 - 1.00)
+ * Animated 3D Highway Vehicles driving in both lanes parallel to the train & bridge
  */
-const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDark }) => {
+const HighwayVehicles3D = ({ roadCurve, envTex }) => {
+  const vehicleRefs = useRef([]);
+
+  const vehicles = useMemo(() => {
+    const colors = [
+      '#E11D48',
+      '#2563EB',
+      '#F59E0B',
+      '#F8FAFC',
+      '#10B981',
+      '#7C3AED',
+      '#0EA5E9',
+      '#DC2626',
+      '#E2E8F0',
+      '#EA580C',
+      '#14B8A6',
+      '#FACC15',
+      '#3B82F6',
+      '#EC4899',
+    ];
+    return colors.map((color, idx) => ({
+      id: idx,
+      color,
+      isTruck: idx % 4 === 2,
+      laneSign: idx % 2 === 0 ? 1 : -1, // 1 = forward lane, -1 = oncoming lane
+      startOffset: idx / colors.length,
+      speed: (idx % 4 === 2 ? 0.032 : 0.048) + (idx % 3) * 0.006,
+    }));
+  }, []);
+
+  useFrame((state) => {
+    if (!roadCurve) return;
+    const tNow = state.clock.elapsedTime;
+    const up = new THREE.Vector3(0, 1, 0);
+
+    vehicles.forEach((v, idx) => {
+      const grp = vehicleRefs.current[idx];
+      if (!grp) return;
+
+      const raw = v.startOffset + tNow * v.speed * v.laneSign;
+      const u = ((raw % 1) + 1) % 1;
+      const clampedU = clampVal(u, 0.002, 0.998);
+
+      const pos = roadCurve.getPointAt(clampedU);
+      const tang = roadCurve.getTangentAt(clampedU).normalize();
+      const right = new THREE.Vector3().crossVectors(tang, up).normalize();
+
+      // Offset into left or right lane (+1.3m or -1.3m from highway center)
+      pos.addScaledVector(right, v.laneSign * 1.35);
+      pos.y += 0.14;
+
+      grp.position.copy(pos);
+      const lookDir = v.laneSign > 0 ? tang : tang.clone().negate();
+      grp.lookAt(pos.clone().add(lookDir));
+    });
+  });
+
+  return (
+    <group>
+      {vehicles.map((v, idx) => (
+        <group
+          key={`veh-${v.id}`}
+          ref={(el) => {
+            vehicleRefs.current[idx] = el;
+          }}
+        >
+          {/* Chassis */}
+          <mesh position={[0, v.isTruck ? 0.48 : 0.30, 0]} castShadow>
+            <boxGeometry args={[v.isTruck ? 1.15 : 1.0, v.isTruck ? 0.72 : 0.36, v.isTruck ? 2.6 : 1.9]} />
+            <meshPhysicalMaterial color={v.color} metalness={0.45} roughness={0.22} clearcoat={0.9} envMap={envTex} />
+          </mesh>
+          {/* Cabin / Roof */}
+          {!v.isTruck ? (
+            <mesh position={[0, 0.62, -0.08]}>
+              <boxGeometry args={[0.88, 0.30, 1.05]} />
+              <meshPhysicalMaterial color="#0F172A" metalness={0.5} roughness={0.12} clearcoat={1.0} envMap={envTex} />
+            </mesh>
+          ) : (
+            <mesh position={[0, 0.42, 0.95]}>
+              <boxGeometry args={[1.08, 0.56, 0.65]} />
+              <meshPhysicalMaterial color="#F8FAFC" metalness={0.3} roughness={0.25} envMap={envTex} />
+            </mesh>
+          )}
+          {/* Wheels */}
+          {[-0.48, 0.48].map((xw) =>
+            [-0.65, 0.65].map((zw) => (
+              <mesh key={`vw-${xw}-${zw}`} position={[xw, 0.14, zw]} rotation={[0, 0, Math.PI / 2]}>
+                <cylinderGeometry args={[0.16, 0.16, 0.12, 12]} />
+                <meshStandardMaterial color="#111827" roughness={0.8} />
+              </mesh>
+            ))
+          )}
+          {/* Headlights (+Z in lookAt space) */}
+          {[-0.32, 0.32].map((xh) => (
+            <mesh key={`hl-${xh}`} position={[xh, 0.30, v.isTruck ? 1.32 : 0.96]}>
+              <sphereGeometry args={[0.07, 8, 8]} />
+              <meshBasicMaterial color="#FEF9C3" />
+            </mesh>
+          ))}
+          {/* Taillights (-Z) */}
+          {[-0.32, 0.32].map((xt) => (
+            <mesh key={`tl-${xt}`} position={[xt, 0.32, v.isTruck ? -1.32 : -0.96]}>
+              <sphereGeometry args={[0.065, 8, 8]} />
+              <meshBasicMaterial color="#EF4444" />
+            </mesh>
+          ))}
+        </group>
+      ))}
+    </group>
+  );
+};
+
+/**
+ * Full World Landmarks, Village, River Bridge, Parallel Highway & Waterfall + Seasonal Biomes
+ */
+const RealisticWorldBiomes = ({ curve, envTex, cityWindowTex, roadTex, isDark }) => {
   const rainRef = useRef(null);
   const snowRef = useRef(null);
   const leavesRef = useRef(null);
   const firefliesRef = useRef(null);
   const seaBubblesRef = useRef(null);
-  const riverMatRef = useRef(null);
-
-  const riverUniforms = useMemo(() => ({ uTime: { value: 0 } }), []);
 
   const biomeData = useMemo(() => {
     const up = new THREE.Vector3(0, 1, 0);
-    const pointAtOffset = (u, sideDist, yOffset = 0) => {
-      const p = curve.getPointAt(clampVal(u, 0.001, 0.999));
-      const tang = curve.getTangentAt(clampVal(u, 0.001, 0.999)).normalize();
+    const pointAtOffset = (u, sideDist, useTrackY = false, yAdd = 0) => {
+      const cu = clampVal(u, 0.001, 0.999);
+      const p = curve.getPointAt(cu);
+      const tang = curve.getTangentAt(cu).normalize();
       const right = new THREE.Vector3().crossVectors(tang, up).normalize();
       const world = p.clone().addScaledVector(right, sideDist);
-      world.y = yOffset;
+      world.y = (useTrackY ? p.y : 0.15) + yAdd;
       const rotY = Math.atan2(-tang.x, -tang.z);
-      return { pos: [world.x, world.y, world.z], trackY: p.y, rotY };
+      return { pos: [world.x, world.y, world.z], world, trackY: p.y, rotY, tang, right };
     };
 
-    // 1. Spring Greenery & Blossom Trees (u: 0.01 - 0.20)
-    const blossomTrees = [];
-    for (let i = 0; i < 18; i++) {
-      const u = 0.01 + (i / 17) * 0.19;
-      const side = i % 2 === 0 ? 1 : -1;
-      const tree = pointAtOffset(u, side * (7.2 + (i % 4) * 2.5), -0.65);
-      blossomTrees.push({
-        pos: tree.pos,
-        scale: 0.85 + (i % 3) * 0.28,
-        foliageColor: i % 3 === 0 ? '#F9A8D4' : i % 3 === 1 ? '#3F7D47' : '#2E6F40',
-      });
-    }
-
-    // 2. Cozy Countryside Village Cottages (u: 0.06 - 0.17)
-    const villageHouses = [];
-    for (let i = 0; i < 8; i++) {
-      const u = 0.06 + (i / 7) * 0.11;
-      const side = i % 2 === 0 ? 1 : -1;
-      const h = pointAtOffset(u, side * (8.5 + (i % 3) * 3.2), -0.6);
-      villageHouses.push({
-        pos: h.pos,
-        rotY: h.rotY + (side > 0 ? -0.4 : 0.4),
-        scale: 0.9 + (i % 3) * 0.18,
-        roofColor: i % 2 === 0 ? '#9F1239' : '#B45309',
-      });
-    }
-
-    // Flowing River Ribbon alongside Spring Meadow (u: 0.03 - 0.21)
-    const riverPts = [];
-    for (let i = 0; i <= 40; i++) {
-      const u = 0.03 + (i / 40) * 0.18;
+    // 1. Parallel Main Highway Curve + Highway Bridge (u: 0.01 .. 0.42, offset +9.8m right)
+    const roadPts = [];
+    for (let i = 0; i <= 50; i++) {
+      const u = 0.01 + (i / 50) * 0.41;
       const p = curve.getPointAt(u);
       const tang = curve.getTangentAt(u).normalize();
       const right = new THREE.Vector3().crossVectors(tang, up).normalize();
-      const rPt = p.clone().addScaledVector(right, -9.5 + Math.sin(i * 0.4) * 2.5);
-      rPt.y = -0.48;
-      riverPts.push(rPt);
+      const rPt = p.clone().addScaledVector(right, 9.8);
+      // Stay smoothly elevated across the river bridge (u ~ 0.15..0.23) and track valley floor elsewhere
+      const bridgeElev = Math.exp(-Math.pow((u - 0.19) / 0.048, 2)) * 4.2;
+      rPt.y = Math.max(p.y - 0.12, 0.45 + bridgeElev);
+      roadPts.push(rPt);
     }
-    const riverGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(riverPts), 60, 3.2, 6, false);
-    riverGeo.scale(1, 0.06, 1);
+    const roadCurve = new THREE.CatmullRomCurve3(roadPts);
+    const roadSurfaceGeo = buildRibbonGeometry(
+      roadCurve,
+      200,
+      [
+        [-2.75, 0.02],
+        [-2.6, 0.12],
+        [2.6, 0.12],
+        [2.75, 0.02],
+      ],
+      { uvRepeatV: 55 }
+    );
 
-    const waterfallAnchor = pointAtOffset(0.14, -15.5, -0.6);
+    // Highway Bridge Piers & Barriers (over the river gorge u: 0.15 .. 0.23 on roadCurve)
+    const roadBridgePiers = [];
+    const roadLamps = [];
+    for (let i = 0; i <= 18; i++) {
+      const ru = i / 18;
+      const rp = roadCurve.getPointAt(ru);
+      const rTang = roadCurve.getTangentAt(ru).normalize();
+      const rRight = new THREE.Vector3().crossVectors(rTang, up).normalize();
+      const rRotY = Math.atan2(-rTang.x, -rTang.z);
 
-    // 3. Sacred Golden-Spired Temples in Summer Mountains (u: 0.23 - 0.38)
+      // Street lamps along highway
+      const lampPos = rp.clone().addScaledVector(rRight, 2.8);
+      roadLamps.push({ pos: [lampPos.x, rp.y, lampPos.z], rotY: rRotY });
+
+      // Bridge concrete piers across river section (~0.34 .. 0.56 of roadCurve)
+      if (ru >= 0.34 && ru <= 0.56) {
+        const h = rp.y + 3.8;
+        roadBridgePiers.push({
+          pos: [rp.x, rp.y - h * 0.5, rp.z],
+          rotY: rRotY,
+          height: h,
+        });
+      }
+    }
+
+    // 2. Grand Steel Truss Railway Bridge (u: 0.155 .. 0.225)
+    const railBridgeSegments = [];
+    const bridgeCount = 12;
+    for (let i = 0; i <= bridgeCount; i++) {
+      const u = 0.155 + (i / bridgeCount) * 0.07;
+      const p = curve.getPointAt(u);
+      const tang = curve.getTangentAt(u).normalize();
+      const rotY = Math.atan2(-tang.x, -tang.z);
+      const pierH = p.y + 3.8;
+      railBridgeSegments.push({
+        pos: [p.x, p.y, p.z],
+        rotY,
+        pierH,
+        hasPier: i % 2 === 0,
+      });
+    }
+
+    // River Center under BOTH Bridges (u = 0.19)
+    const riverAnchor = pointAtOffset(0.19, 3.0, false, -0.5);
+
+    // Dual-Tier Cliff Waterfall right beside the river crossing (u = 0.195, left side)
+    const waterfallAnchor = pointAtOffset(0.195, -13.5, false, -0.55);
+
+    // 3. Countryside Village Cottages & Trees around the moving train (u: 0.02..0.145 & 0.24..0.34)
+    const villageHouses = [];
+    const blossomTrees = [];
+    const villageZones = [0.025, 0.045, 0.065, 0.085, 0.105, 0.125, 0.14, 0.245, 0.265, 0.285, 0.31, 0.335];
+    villageZones.forEach((u, i) => {
+      // Left side cottages & trees
+      const leftDist = 6.2 + (i % 3) * 2.6;
+      const lh = pointAtOffset(u, -leftDist, true, -0.2);
+      villageHouses.push({
+        pos: lh.pos,
+        rotY: lh.rotY - 0.35,
+        scale: 0.92 + (i % 3) * 0.18,
+        roofColor: i % 2 === 0 ? '#9F1239' : '#B45309',
+        wallColor: i % 3 === 0 ? '#FEF3C7' : '#E7E5E4',
+      });
+
+      // Right side beyond highway (+15.5m) cottages so village surrounds both train & highway!
+      const rh = pointAtOffset(u + 0.008, 15.8 + (i % 2) * 3.0, true, -0.2);
+      villageHouses.push({
+        pos: rh.pos,
+        rotY: rh.rotY + Math.PI + 0.3,
+        scale: 0.88 + (i % 2) * 0.22,
+        roofColor: i % 2 === 1 ? '#9F1239' : '#1E3A8A',
+        wallColor: '#F5F5F4',
+      });
+
+      // Village Blossom & Lush Trees on both sides
+      [-1, 1].forEach((s, sIdx) => {
+        const treeSide = s < 0 ? -5.0 - (i % 3) * 2.0 : 14.5 + (i % 2) * 2.5;
+        const t = pointAtOffset(u + 0.004, treeSide, true, -0.2);
+        blossomTrees.push({
+          pos: t.pos,
+          scale: 0.9 + ((i + sIdx) % 3) * 0.26,
+          foliageColor: (i + sIdx) % 3 === 0 ? '#F9A8D4' : (i + sIdx) % 3 === 1 ? '#3F7D47' : '#2E6F40',
+        });
+      });
+    });
+
+    // 4. Sacred Golden-Spired Temples (u: 0.33 .. 0.42)
     const temples = [];
     [
-      [0.24, 11.5],
-      [0.31, -12.0],
-      [0.37, 12.2],
+      [0.33, -10.5],
+      [0.38, -11.5],
+      [0.41, 15.5],
     ].forEach(([u, sideDist]) => {
-      const t = pointAtOffset(u, sideDist, -0.5);
+      const t = pointAtOffset(u, sideDist, true, -0.3);
       temples.push({ pos: t.pos, rotY: t.rotY });
     });
 
-    // 4. Autumn Maple Forest (u: 0.42 - 0.56)
+    // 5. Autumn Maple Forest (u: 0.42 - 0.56)
     const autumnTrees = [];
     for (let i = 0; i < 18; i++) {
       const u = 0.42 + (i / 17) * 0.14;
       [-1, 1].forEach((side, sIdx) => {
-        const t = pointAtOffset(u, side * (6.8 + ((i + sIdx) % 3) * 2.8), -0.55);
+        const t = pointAtOffset(u, side * (6.2 + ((i + sIdx) % 3) * 2.8), true, -0.35);
         const colors = ['#C2410C', '#B91C1C', '#D97706', '#EA580C'];
         autumnTrees.push({
           pos: t.pos,
@@ -1724,44 +1950,44 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
       });
     }
 
-    // 5. Desert Cacti & Pyramids (u: 0.56 - 0.68)
+    // 6. Desert Cacti & Pyramids (u: 0.56 - 0.68)
     const desertCacti = [];
     const desertPyramids = [];
     for (let i = 0; i < 12; i++) {
       const u = 0.56 + (i / 11) * 0.12;
       const side = i % 2 === 0 ? 1 : -1;
-      const c = pointAtOffset(u, side * (6.8 + (i % 3) * 2.5), -0.6);
+      const c = pointAtOffset(u, side * (6.4 + (i % 3) * 2.5), true, -0.35);
       desertCacti.push({ pos: c.pos, scale: 0.9 + (i % 3) * 0.22 });
       if (i === 3 || i === 8) {
-        const pyr = pointAtOffset(u, -side * 19.0, -0.8);
+        const pyr = pointAtOffset(u, -side * 19.0, true, -0.6);
         desertPyramids.push({ pos: pyr.pos, scale: i === 3 ? 1.2 : 0.9 });
       }
     }
 
-    // 6. Winter Glacial Ice Spires & Frosted Pines (u: 0.68 - 0.82)
+    // 7. Winter Glacial Ice Spires & Frosted Pines (u: 0.68 - 0.82)
     const snowPines = [];
     const iceSpires = [];
     for (let i = 0; i < 18; i++) {
       const u = 0.68 + (i / 17) * 0.14;
       const pineSide = i % 2 === 0 ? 1 : -1;
-      const pine = pointAtOffset(u, pineSide * (7.0 + (i % 3) * 2.4), -0.55);
+      const pine = pointAtOffset(u, pineSide * (6.6 + (i % 3) * 2.4), true, -0.35);
       snowPines.push({ pos: pine.pos, scale: 0.95 + (i % 3) * 0.25 });
       if (i % 2 === 0) {
-        const ice = pointAtOffset(u, -pineSide * (14.5 + (i % 3) * 3.5), -0.6);
+        const ice = pointAtOffset(u, -pineSide * (14.5 + (i % 3) * 3.5), true, -0.45);
         iceSpires.push({ pos: ice.pos, height: 10 + (i % 4) * 3.5, radius: 4.5 + (i % 3) * 1.5 });
       }
     }
 
-    // 7. Illuminated Night City Skyline (u: 0.81 - 0.90)
+    // 8. Illuminated Night City Skyline (u: 0.81 - 0.90)
     const cityBuildings = [];
     for (let i = 0; i < 22; i++) {
       const u = 0.81 + (i / 21) * 0.09;
       [-1, 1].forEach((side, sIdx) => {
-        const dist = 8.2 + ((i + sIdx) % 3) * 4.5;
-        const b = pointAtOffset(u, side * dist, -0.7);
+        const dist = 8.0 + ((i + sIdx) % 3) * 4.5;
+        const b = pointAtOffset(u, side * dist, false, -0.35);
         const h = 8.0 + ((i * 5 + sIdx * 3) % 14);
         cityBuildings.push({
-          pos: [b.pos[0], h * 0.5 - 0.7, b.pos[2]],
+          pos: [b.pos[0], h * 0.5 - 0.35, b.pos[2]],
           rotY: b.rotY,
           w: 2.6 + (i % 3) * 0.8,
           d: 2.8 + ((i + sIdx) % 2) * 0.9,
@@ -1770,17 +1996,17 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
       });
     }
 
-    // 8. Overhead Railway Catenary Gantries (u: 0.02 - 0.89)
+    // 9. Overhead Railway Catenary Gantries (u: 0.02 - 0.89)
     const catenaryGantries = [];
-    for (let i = 0; i < 26; i++) {
-      const u = 0.02 + (i / 25) * 0.86;
+    for (let i = 0; i < 30; i++) {
+      const u = 0.02 + (i / 29) * 0.86;
       const p = curve.getPointAt(u);
       const tang = curve.getTangentAt(u).normalize();
       const rotY = Math.atan2(-tang.x, -tang.z);
       catenaryGantries.push({ pos: [p.x, p.y, p.z], rotY });
     }
 
-    // 9. Under-the-Sea Glass Tunnel & Marine Drive (u: 0.90 - 0.99)
+    // 10. Under-the-Sea Glass Tunnel & Marine Drive (u: 0.90 - 0.99)
     const seaArches = [];
     const coralClusters = [];
     for (let i = 0; i < 14; i++) {
@@ -1791,7 +2017,7 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
       seaArches.push({ pos: [p.x, p.y, p.z], rotY });
 
       const side = i % 2 === 0 ? 1 : -1;
-      const coral = pointAtOffset(u, side * (5.8 + (i % 3) * 2.2), -1.7);
+      const coral = pointAtOffset(u, side * (5.8 + (i % 3) * 2.2), false, -1.7);
       const coralColors = ['#FB7185', '#22D3EE', '#F472B6', '#FACC15', '#A855F7'];
       coralClusters.push({
         pos: coral.pos,
@@ -1799,11 +2025,9 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
         scale: 0.9 + (i % 3) * 0.3,
       });
     }
-
     const seaCenter = curve.getPointAt(0.95);
 
     // Particle Buffers
-    // Rainfall (u: 0.27 - 0.43)
     const rainCount = 520;
     const rainPositions = new Float32Array(rainCount * 3);
     for (let i = 0; i < rainCount; i++) {
@@ -1814,7 +2038,6 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
       rainPositions[i * 3 + 2] = p.z + ((i * 7) % 16) - 8;
     }
 
-    // Falling Autumn Leaves (u: 0.42 - 0.56)
     const leafCount = 320;
     const leafPositions = new Float32Array(leafCount * 3);
     for (let i = 0; i < leafCount; i++) {
@@ -1825,7 +2048,6 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
       leafPositions[i * 3 + 2] = p.z + ((i * 5) % 12) - 6;
     }
 
-    // Snowfall (u: 0.68 - 0.82)
     const snowCount = 480;
     const snowPositions = new Float32Array(snowCount * 3);
     for (let i = 0; i < snowCount; i++) {
@@ -1836,7 +2058,6 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
       snowPositions[i * 3 + 2] = p.z + ((i * 7) % 16) - 8;
     }
 
-    // Fireflies & Warm Motes
     const moteCount = 320;
     const motePositions = new Float32Array(moteCount * 3);
     for (let i = 0; i < moteCount; i++) {
@@ -1847,7 +2068,6 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
       motePositions[i * 3 + 2] = p.z + ((i * 13) % 14) - 7;
     }
 
-    // Sea Bubbles (u: 0.90 - 0.99)
     const bubbleCount = 180;
     const bubblePositions = new Float32Array(bubbleCount * 3);
     for (let i = 0; i < bubbleCount; i++) {
@@ -1859,10 +2079,15 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
     }
 
     return {
+      roadCurve,
+      roadSurfaceGeo,
+      roadBridgePiers,
+      roadLamps,
+      railBridgeSegments,
+      riverAnchor,
+      waterfallAnchor,
       blossomTrees,
       villageHouses,
-      riverGeo,
-      waterfallAnchor,
       temples,
       autumnTrees,
       desertCacti,
@@ -1880,15 +2105,11 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
       motePositions,
       bubblePositions,
     };
-  }, [curve, totalLength]);
+  }, [curve]);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime;
-
-    if (riverMatRef.current) {
-      riverMatRef.current.uniforms.uTime.value = t;
-    }
 
     if (rainRef.current) {
       const arr = rainRef.current.geometry.attributes.position.array;
@@ -1953,7 +2174,108 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
         </group>
       ))}
 
-      {/* Spring Blossom & Meadow Trees */}
+      {/* ================================================================= */}
+      {/* PARALLEL MAIN HIGHWAY ROAD, HIGHWAY BRIDGE & MOVING VEHICLES       */}
+      {/* ================================================================= */}
+      <mesh geometry={biomeData.roadSurfaceGeo} receiveShadow>
+        <meshStandardMaterial map={roadTex} roughness={0.78} metalness={0.08} />
+      </mesh>
+      {biomeData.roadBridgePiers.map((bp, i) => (
+        <group key={`rbp-${i}`}>
+          <mesh position={bp.pos} rotation={[0, bp.rotY, 0]} castShadow receiveShadow>
+            <boxGeometry args={[4.4, bp.height, 1.1]} />
+            <meshStandardMaterial color="#64748B" roughness={0.85} />
+          </mesh>
+          {/* Concrete bridge safety parapets */}
+          {[-2.55, 2.55].map((xp) => (
+            <mesh
+              key={`rpar-${xp}`}
+              position={[
+                bp.pos[0] + Math.cos(bp.rotY) * xp,
+                bp.pos[1] + bp.height * 0.5 + 0.42,
+                bp.pos[2] - Math.sin(bp.rotY) * xp,
+              ]}
+              rotation={[0, bp.rotY, 0]}
+            >
+              <boxGeometry args={[0.18, 0.65, 2.8]} />
+              <meshStandardMaterial color="#CBD5E1" roughness={0.75} />
+            </mesh>
+          ))}
+        </group>
+      ))}
+      {biomeData.roadLamps.map((lp, i) => (
+        <group key={`rlamp-${i}`} position={lp.pos} rotation={[0, lp.rotY, 0]}>
+          <mesh position={[0, 1.6, 0]}>
+            <cylinderGeometry args={[0.04, 0.06, 3.2, 8]} />
+            <meshStandardMaterial color="#334155" metalness={0.85} roughness={0.3} />
+          </mesh>
+          <mesh position={[-0.4, 3.15, 0]}>
+            <boxGeometry args={[0.85, 0.06, 0.08]} />
+            <meshStandardMaterial color="#475569" metalness={0.85} />
+          </mesh>
+          <mesh position={[-0.75, 3.08, 0]}>
+            <sphereGeometry args={[0.12, 8, 8]} />
+            <meshBasicMaterial color="#FEF08A" />
+          </mesh>
+        </group>
+      ))}
+      <HighwayVehicles3D roadCurve={biomeData.roadCurve} envTex={envTex} />
+
+      {/* ================================================================= */}
+      {/* GRAND STEEL TRUSS RAILWAY BRIDGE OVER THE RIVER                    */}
+      {/* ================================================================= */}
+      {biomeData.railBridgeSegments.map((seg, i) => (
+        <group key={`rbridge-${i}`} position={seg.pos} rotation={[0, seg.rotY, 0]}>
+          {/* Heavy Concrete Pier anchored into the River */}
+          {seg.hasPier && (
+            <mesh position={[0, -seg.pierH * 0.5 - 0.18, 0]} castShadow receiveShadow>
+              <boxGeometry args={[2.2, seg.pierH, 1.1]} />
+              <meshStandardMaterial color="#475569" roughness={0.86} />
+            </mesh>
+          )}
+          {/* Steel Bridge Deck Girder */}
+          <mesh position={[0, -0.24, 0]}>
+            <boxGeometry args={[2.95, 0.24, 2.2]} />
+            <meshStandardMaterial color="#334155" metalness={0.82} roughness={0.35} envMap={envTex} />
+          </mesh>
+          {/* Steel Truss Side Columns & Overhead Crossbeam */}
+          {[-1.38, 1.38].map((xTruss) => (
+            <group key={`truss-${xTruss}`} position={[xTruss, 1.45, 0]}>
+              <mesh>
+                <boxGeometry args={[0.14, 3.1, 0.14]} />
+                <meshStandardMaterial color="#9F1239" metalness={0.78} roughness={0.28} envMap={envTex} />
+              </mesh>
+              <mesh position={[0, 0, 0.7]} rotation={[0.62, 0, 0]}>
+                <boxGeometry args={[0.10, 3.6, 0.10]} />
+                <meshStandardMaterial color="#B91C1C" metalness={0.78} roughness={0.3} envMap={envTex} />
+              </mesh>
+            </group>
+          ))}
+          <mesh position={[0, 2.95, 0]}>
+            <boxGeometry args={[2.95, 0.16, 0.18]} />
+            <meshStandardMaterial color="#D97706" metalness={0.88} roughness={0.22} envMap={envTex} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Wide Shimmering River flowing under BOTH Railway & Highway Bridges */}
+      <AnimatedWaterPlane
+        position={[biomeData.riverAnchor.pos[0], -0.45, biomeData.riverAnchor.pos[2]]}
+        args={[160, 28]}
+        opacity={0.76}
+        deepHex="#084C61"
+        lightHex="#67E8F9"
+      />
+
+      {/* Dramatic Dual-Tier Cliff Waterfall right beside the River & Bridges */}
+      <RealisticWaterfall
+        position={biomeData.waterfallAnchor.pos}
+        rotY={biomeData.waterfallAnchor.rotY}
+      />
+
+      {/* ================================================================= */}
+      {/* COUNTRYSIDE VILLAGE SURROUNDING THE MOVING TRAIN                   */}
+      {/* ================================================================= */}
       {biomeData.blossomTrees.map((t, i) => (
         <group key={`bt-${i}`} position={t.pos} scale={t.scale}>
           <mesh position={[0, 1.0, 0]} castShadow>
@@ -1971,20 +2293,31 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
         </group>
       ))}
 
-      {/* Countryside Village Cottages */}
       {biomeData.villageHouses.map((h, i) => (
         <group key={`village-${i}`} position={h.pos} rotation={[0, h.rotY, 0]} scale={h.scale}>
-          <mesh position={[0, 0.9, 0]} castShadow>
-            <boxGeometry args={[2.2, 1.8, 2.6]} />
-            <meshStandardMaterial color="#E7E5E4" roughness={0.85} />
+          {/* Stone Plinth */}
+          <mesh position={[0, 0.15, 0]}>
+            <boxGeometry args={[2.5, 0.3, 2.9]} />
+            <meshStandardMaterial color="#57534E" roughness={0.9} />
           </mesh>
-          <mesh position={[0, 2.35, 0]} rotation={[0, Math.PI / 4, 0]} castShadow>
-            <coneGeometry args={[1.95, 1.35, 4]} />
+          {/* Cottage Body */}
+          <mesh position={[0, 1.15, 0]} castShadow>
+            <boxGeometry args={[2.25, 1.8, 2.65]} />
+            <meshStandardMaterial color={h.wallColor} roughness={0.85} />
+          </mesh>
+          {/* Pitched Roof */}
+          <mesh position={[0, 2.6, 0]} rotation={[0, Math.PI / 4, 0]} castShadow>
+            <coneGeometry args={[2.0, 1.35, 4]} />
             <meshStandardMaterial color={h.roofColor} roughness={0.75} />
           </mesh>
-          {/* Warm glowing cottage windows */}
+          {/* Brick Chimney */}
+          <mesh position={[0.55, 2.85, -0.5]}>
+            <boxGeometry args={[0.32, 0.85, 0.32]} />
+            <meshStandardMaterial color="#78350F" roughness={0.88} />
+          </mesh>
+          {/* Warm Glowing Cottage Windows */}
           {[-0.55, 0.55].map((zW) => (
-            <mesh key={`vw-${zW}`} position={[-1.12, 1.0, zW]}>
+            <mesh key={`vw-${zW}`} position={[-1.14, 1.2, zW]}>
               <boxGeometry args={[0.04, 0.5, 0.45]} />
               <meshBasicMaterial color="#FDE68A" />
             </mesh>
@@ -1992,38 +2325,9 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
         </group>
       ))}
 
-      {/* Flowing Spring River */}
-      <mesh geometry={biomeData.riverGeo}>
-        <shaderMaterial
-          ref={riverMatRef}
-          transparent
-          uniforms={riverUniforms}
-          vertexShader={`
-            varying vec2 vUv;
-            void main() {
-              vUv = uv;
-              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            }
-          `}
-          fragmentShader={`
-            uniform float uTime;
-            varying vec2 vUv;
-            void main() {
-              float wave = sin(vUv.x * 45.0 - uTime * 3.5) * 0.5 + 0.5;
-              vec3 col = mix(vec3(0.06, 0.48, 0.62), vec3(0.45, 0.85, 0.95), wave * 0.35);
-              gl_FragColor = vec4(col, 0.82);
-            }
-          `}
-        />
-      </mesh>
-
-      {/* Cascading Waterfall */}
-      <RealisticWaterfall position={biomeData.waterfallAnchor.pos} />
-
       {/* Sacred Golden-Spired Temples (Summer Mountains) */}
       {biomeData.temples.map((tp, i) => (
         <group key={`temple-${i}`} position={tp.pos} rotation={[0, tp.rotY, 0]}>
-          {/* Stepped Stone Plinth */}
           <mesh position={[0, 0.4, 0]} castShadow>
             <boxGeometry args={[4.4, 0.8, 4.4]} />
             <meshStandardMaterial color="#D6D3D1" roughness={0.85} />
@@ -2032,7 +2336,6 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
             <boxGeometry args={[3.2, 1.6, 3.2]} />
             <meshStandardMaterial color="#F59E0B" roughness={0.55} metalness={0.35} />
           </mesh>
-          {/* Tiered Shikhara / Pagoda Spires */}
           <mesh position={[0, 3.2, 0]} castShadow>
             <coneGeometry args={[2.1, 2.0, 4]} />
             <meshStandardMaterial color="#D97706" metalness={0.75} roughness={0.28} envMap={envTex} />
@@ -2041,7 +2344,6 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
             <coneGeometry args={[1.1, 1.4, 4]} />
             <meshStandardMaterial color="#FDE047" metalness={0.9} roughness={0.2} envMap={envTex} />
           </mesh>
-          {/* Glowing Temple Sanctum Light */}
           <mesh position={[0, 1.4, 0]}>
             <boxGeometry args={[3.26, 0.65, 1.1]} />
             <meshBasicMaterial color="#FEF08A" />
@@ -2049,7 +2351,7 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
         </group>
       ))}
 
-      {/* Monsoon Rainfall Particles */}
+      {/* Monsoon Rainfall */}
       <points ref={rainRef}>
         <bufferGeometry>
           <bufferAttribute
@@ -2062,7 +2364,7 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
         <pointsMaterial color="#BAE6FD" size={0.18} transparent opacity={0.72} />
       </points>
 
-      {/* Autumn Maple Forest & Falling Leaves */}
+      {/* Autumn Maple Forest & Leaves */}
       {biomeData.autumnTrees.map((t, i) => (
         <group key={`at-${i}`} position={t.pos} scale={t.scale}>
           <mesh position={[0, 1.0, 0]}>
@@ -2116,12 +2418,9 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
         </mesh>
       ))}
 
-      {/* Winter Glacial Ice Mountains & Frosted Pines + Snowfall */}
+      {/* Winter Glacial Ice Mountains & Snowfall */}
       {biomeData.iceSpires.map((ice, i) => (
-        <mesh
-          key={`ice-${i}`}
-          position={[ice.pos[0], ice.height * 0.45 - 0.8, ice.pos[2]]}
-        >
+        <mesh key={`ice-${i}`} position={[ice.pos[0], ice.height * 0.45 - 0.8, ice.pos[2]]}>
           <coneGeometry args={[ice.radius, ice.height, 6]} />
           <meshPhysicalMaterial
             color="#BAE6FD"
@@ -2165,14 +2464,13 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
         <pointsMaterial color="#FFFFFF" size={0.28} transparent opacity={0.88} />
       </points>
 
-      {/* Illuminated Night City Skyline */}
+      {/* Night City Skyline */}
       {biomeData.cityBuildings.map((b, i) => (
         <group key={`city-b-${i}`} position={b.pos} rotation={[0, b.rotY, 0]}>
           <mesh castShadow>
             <boxGeometry args={[b.w, b.h, b.d]} />
             <meshStandardMaterial map={cityWindowTex} roughness={0.45} metalness={0.4} envMap={envTex} />
           </mesh>
-          {/* Rooftop Aviation Beacon */}
           <mesh position={[0, b.h * 0.5 + 0.25, 0]}>
             <sphereGeometry args={[0.14, 8, 8]} />
             <meshBasicMaterial color={i % 2 === 0 ? '#FF1E42' : '#38BDF8'} />
@@ -2180,8 +2478,8 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
         </group>
       ))}
 
-      {/* Moonlit Under-the-Sea Ocean & Glass Tunnel */}
-      <RealisticOceanSurface center={biomeData.seaCenter} isDark={isDark} />
+      {/* Under-the-Sea Ocean & Glass Tunnel */}
+      <AnimatedWaterPlane position={[biomeData.seaCenter.x, 7.6, biomeData.seaCenter.z]} opacity={0.56} />
 
       {biomeData.seaArches.map((a, idx) => (
         <group key={`sea-arch-${idx}`} position={a.pos} rotation={[0, a.rotY, 0]}>
@@ -2202,12 +2500,6 @@ const RealisticWorldBiomes = ({ curve, totalLength, envTex, cityWindowTex, isDar
               depthWrite={false}
             />
           </mesh>
-          {[-2.2, 2.2].map((xProm) => (
-            <mesh key={`prom-${xProm}`} position={[xProm, 0.35, 0]}>
-              <sphereGeometry args={[0.12, 10, 10]} />
-              <meshBasicMaterial color="#FEF08A" />
-            </mesh>
-          ))}
         </group>
       ))}
 
@@ -2259,9 +2551,23 @@ const TrainScene3D = ({
   amoledMode = false,
   proximityGainRef,
 }) => {
-  const { camera, size, scene } = useThree();
-  const trainGroupRef = useRef(null);
-  const wheelsRef = useRef(null);
+  const { camera, size, scene, gl } = useThree();
+  const maxAniso = gl?.capabilities?.getMaxAnisotropy?.() || 8;
+
+  // Articulated Train Refs (3 coaches + 2 accordion gangways curving along spline!)
+  const car1Ref = useRef(null);
+  const gangway1Ref = useRef(null);
+  const car2Ref = useRef(null);
+  const gangway2Ref = useRef(null);
+  const car3Ref = useRef(null);
+  const wheels1Ref = useRef(null);
+  const wheels2Ref = useRef(null);
+  const wheels3Ref = useRef(null);
+
+  // Instanced track sleepers & rail fasteners
+  const sleepersMeshRef = useRef(null);
+  const railClipsMeshRef = useRef(null);
+
   const fogRef = useRef(null);
   const bgColorRef = useRef(null);
   const dirLightRef = useRef(null);
@@ -2270,9 +2576,8 @@ const TrainScene3D = ({
   const lastReportedIdxRef = useRef(-1);
   const lastReportedModeRef = useRef('FPP');
 
-  const assets = useProceduralAssets(amoledMode);
+  const assets = useProceduralAssets(amoledMode, maxAniso);
 
-  // Reusable colors for zero-GC time-of-day interpolation inside useFrame
   const timeColors = useMemo(
     () => ({
       fogMorn: new THREE.Color('#F9A8B8'),
@@ -2293,9 +2598,7 @@ const TrainScene3D = ({
   useEffect(() => {
     scene.environment = assets.envTex;
     return () => {
-      if (scene.environment === assets.envTex) {
-        scene.environment = null;
-      }
+      if (scene.environment === assets.envTex) scene.environment = null;
     };
   }, [scene, assets.envTex]);
 
@@ -2305,16 +2608,15 @@ const TrainScene3D = ({
     stationPositions,
     tracksideBoardPositions,
     sleepers,
-    viaductPillars,
     ballastGeo,
     leftRailGeo,
     rightRailGeo,
     catenaryWireGeo,
   } = useMemo(() => {
     const count = Math.max(stations.length, 3);
-    const trackLen = count * 84;
+    const trackLen = count * 92;
     const ctrlPoints = [];
-    const numCtrl = Math.max(28, count * 5);
+    const numCtrl = Math.max(36, count * 6);
 
     for (let i = 0; i <= numCtrl; i++) {
       const u = i / numCtrl;
@@ -2325,12 +2627,14 @@ const TrainScene3D = ({
         Math.cos(u * Math.PI * 2.5) * 7 +
         Math.sin(u * Math.PI * 10.0) * 2.6;
 
-      const mountainClimb = Math.exp(-Math.pow((u - 0.32) / 0.12, 2)) * 5.8;
+      // Scenic Bridge Elevation over the River Gorge (u ~ 0.19) + Mountain & Ice Climbs
+      const bridgeClimb = Math.exp(-Math.pow((u - 0.19) / 0.048, 2)) * 4.2;
+      const mountainClimb = Math.exp(-Math.pow((u - 0.36) / 0.11, 2)) * 5.6;
       const icePeak = Math.exp(-Math.pow((u - 0.75) / 0.09, 2)) * 4.8;
-      const rollerRiddle = Math.pow(Math.sin(u * Math.PI * 6.0), 2) * 1.75;
+      const rollerRiddle = Math.pow(Math.sin(u * Math.PI * 5.0), 2) * 1.4;
       const seaDip = u > 0.90 ? -0.35 : 0;
 
-      const y = 0.65 + mountainClimb + icePeak + rollerRiddle + seaDip;
+      const y = 0.7 + bridgeClimb + mountainClimb + icePeak + rollerRiddle + seaDip;
       ctrlPoints.push(new THREE.Vector3(x, y, z));
     }
 
@@ -2348,70 +2652,17 @@ const TrainScene3D = ({
         .clone()
         .addScaledVector(tangent, 3.8)
         .addScaledVector(right, sideSign * 3.4)
-        .add(new THREE.Vector3(0, 1.7, 0));
+        .add(new THREE.Vector3(0, 1.75, 0));
 
       return { t, pos, tangent, right, rotY, sideSign, signboardWorldPos };
     });
 
-    const samples = 400;
-    const ballastPts = [];
-    const leftPts = [];
-    const rightPts = [];
-    const catPts = [];
-
-    for (let i = 0; i <= samples; i++) {
-      const u = i / samples;
-      const p = trackCurve.getPointAt(u);
-      const tang = trackCurve.getTangentAt(u).normalize();
-      const right = new THREE.Vector3().crossVectors(tang, up).normalize();
-
-      ballastPts.push(p.clone().add(new THREE.Vector3(0, -0.14, 0)));
-      leftPts.push(p.clone().addScaledVector(right, -0.58).add(new THREE.Vector3(0, 0.07, 0)));
-      rightPts.push(p.clone().addScaledVector(right, 0.58).add(new THREE.Vector3(0, 0.07, 0)));
-      if (u <= 0.89) {
-        catPts.push(p.clone().add(new THREE.Vector3(0, 2.7, 0)));
-      }
-    }
-
-    const ballastCurve = new THREE.CatmullRomCurve3(ballastPts);
-    const leftCurve = new THREE.CatmullRomCurve3(leftPts);
-    const rightCurve = new THREE.CatmullRomCurve3(rightPts);
-    const catCurve = new THREE.CatmullRomCurve3(catPts);
-
-    const tieList = [];
-    const totalTies = Math.max(640, count * 80);
-    for (let i = 0; i <= totalTies; i++) {
-      const u = i / totalTies;
-      const p = trackCurve.getPointAt(u);
-      const tang = trackCurve.getTangentAt(u).normalize();
-      const rotY = Math.atan2(tang.x, tang.z);
-      const pitchX = -Math.asin(clampVal(tang.y, -0.95, 0.95));
-      tieList.push({ pos: [p.x, p.y + 0.01, p.z], rot: [pitchX, rotY, 0] });
-    }
-
-    const pillars = [];
-    const totalPillars = 115;
-    for (let i = 0; i <= totalPillars; i++) {
-      const u = i / totalPillars;
-      const p = trackCurve.getPointAt(u);
-      const h = p.y + 1.2;
-      if (h > 0.6) {
-        pillars.push({
-          pos: [p.x, p.y - h * 0.5 - 0.15, p.z],
-          height: h,
-        });
-      }
-    }
-
-    // Compute between-station trackside image boards (from extra station photos + standalone trackBoards)
+    // Between-station trackside image boards
     const gapBuckets = new Map();
     const numGaps = Math.max(1, sPositions.length - 1);
 
-    // 1. Extra photos attached to stations (assets[1..n])
     stations.forEach((st, stIdx) => {
-      const photos = (st?.assets || []).filter(
-        (a) => a?.url && (a.type === 'photo' || !a.type)
-      );
+      const photos = (st?.assets || []).filter((a) => a?.url && (a.type === 'photo' || !a.type));
       if (photos.length > 1) {
         const gapKey = sPositions.length >= 2 ? Math.min(stIdx, sPositions.length - 2) : 0;
         if (!gapBuckets.has(gapKey)) gapBuckets.set(gapKey, []);
@@ -2428,7 +2679,6 @@ const TrainScene3D = ({
       }
     });
 
-    // 2. Standalone trackside boards from Admin Studio
     let autoCursor = 0;
     (trackBoards || []).forEach((tb) => {
       if (!tb?.imageUrl) return;
@@ -2462,7 +2712,6 @@ const TrainScene3D = ({
         tStart = 0.36;
         tEnd = 0.84;
       }
-
       const span = Math.max(0.01, tEnd - tStart);
       items.forEach((board, idxInGap) => {
         const frac = (idxInGap + 1) / (items.length + 1);
@@ -2483,34 +2732,106 @@ const TrainScene3D = ({
       });
     });
 
+    // Crisp Trapezoidal Railway Ballast Embankment & Flat-Top Steel I-Rails
+    const ribbonSamples = 520;
+    const bGeo = buildRibbonGeometry(
+      trackCurve,
+      ribbonSamples,
+      [
+        [-1.38, -0.24],
+        [-0.95, 0.0],
+        [0.95, 0.0],
+        [1.38, -0.24],
+      ],
+      { uvRepeatV: 220 }
+    );
+
+    const railProfile = [
+      [-0.045, 0.02],
+      [-0.042, 0.11],
+      [0.042, 0.11],
+      [0.045, 0.02],
+    ];
+    const lRailGeo = buildRibbonGeometry(trackCurve, ribbonSamples, railProfile, {
+      lateralOffset: -0.58,
+      uvRepeatV: 120,
+    });
+    const rRailGeo = buildRibbonGeometry(trackCurve, ribbonSamples, railProfile, {
+      lateralOffset: 0.58,
+      uvRepeatV: 120,
+    });
+
+    // Catenary Wire
+    const catPts = [];
+    for (let i = 0; i <= 300; i++) {
+      const u = (i / 300) * 0.89;
+      catPts.push(trackCurve.getPointAt(u).add(new THREE.Vector3(0, 2.7, 0)));
+    }
+    const cWireGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(catPts), 280, 0.018, 5, false);
+
+    // Dense Instanced Railway Sleepers (~0.52m spacing!)
+    const tieList = [];
+    const totalTies = Math.max(520, Math.floor(trackLen / 0.52));
+    for (let i = 0; i <= totalTies; i++) {
+      const u = i / totalTies;
+      const p = trackCurve.getPointAt(u);
+      const tang = trackCurve.getTangentAt(u).normalize();
+      const rotY = Math.atan2(tang.x, tang.z);
+      const pitchX = -Math.asin(clampVal(tang.y, -0.95, 0.95));
+      tieList.push({ pos: [p.x, p.y + 0.015, p.z], rot: [pitchX, rotY, 0] });
+    }
+
     return {
       curve: trackCurve,
       totalLength: trackLen,
       stationPositions: sPositions,
       tracksideBoardPositions: boardPlacements,
       sleepers: tieList,
-      viaductPillars: pillars,
-      ballastGeo: new THREE.TubeGeometry(ballastCurve, 360, 0.95, 8, false),
-      leftRailGeo: new THREE.TubeGeometry(leftCurve, 360, 0.058, 8, false),
-      rightRailGeo: new THREE.TubeGeometry(rightCurve, 360, 0.058, 8, false),
-      catenaryWireGeo: new THREE.TubeGeometry(catCurve, 280, 0.018, 5, false),
+      ballastGeo: bGeo,
+      leftRailGeo: lRailGeo,
+      rightRailGeo: rRailGeo,
+      catenaryWireGeo: cWireGeo,
     };
   }, [stations, trackBoards]);
 
-  useFrame((_, delta) => {
+  // Populate InstancedMesh matrices for all sleepers & steel rail-clip tie plates
+  useEffect(() => {
+    if (!sleepersMeshRef.current || !railClipsMeshRef.current) return;
+    const dummy = new THREE.Object3D();
+    sleepers.forEach((tie, i) => {
+      dummy.position.set(tie.pos[0], tie.pos[1], tie.pos[2]);
+      dummy.rotation.set(tie.rot[0], tie.rot[1], tie.rot[2]);
+      dummy.updateMatrix();
+      sleepersMeshRef.current.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(tie.pos[0], tie.pos[1] + 0.035, tie.pos[2]);
+      dummy.updateMatrix();
+      railClipsMeshRef.current.setMatrixAt(i, dummy.matrix);
+    });
+    sleepersMeshRef.current.instanceMatrix.needsUpdate = true;
+    railClipsMeshRef.current.instanceMatrix.needsUpdate = true;
+  }, [sleepers]);
+
+  useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
     const prevT = currentProgressRef.current;
     const targetT = clampVal(targetProgressRef.current, 0.02, 0.98);
-    const nextT = THREE.MathUtils.lerp(prevT, targetT, Math.min(1, dt * 7.5));
+
+    // Smooth curve-following speed cap so jumping between stations glides along tracks instead of teleporting past scenery!
+    const diffT = targetT - prevT;
+    const maxStep = dt * 0.16;
+    const lerpStep = diffT * Math.min(1, dt * 6.5);
+    const boundedStep =
+      Math.abs(lerpStep) > maxStep ? Math.sign(lerpStep) * maxStep : lerpStep;
+    const nextT = clampVal(prevT + boundedStep, 0.02, 0.98);
     currentProgressRef.current = nextT;
 
-    // Update Time-of-Day Fog & Sun/Moon Lighting smoothly
     const p = clampVal(nextT, 0, 1);
     const wMorn = 1 - smoothstep(0.16, 0.30, p);
     const wAft = smoothstep(0.16, 0.30, p) * (1 - smoothstep(0.42, 0.56, p));
     const wEve = smoothstep(0.42, 0.56, p) * (1 - smoothstep(0.68, 0.82, p));
     const wNight = smoothstep(0.68, 0.82, p);
-    const rainMood = smoothstep(0.26, 0.34, p) * (1 - smoothstep(0.40, 0.48, p));
+    const rainMood = smoothstep(0.27, 0.34, p) * (1 - smoothstep(0.40, 0.48, p));
 
     timeColors.tmpFog.setRGB(
       timeColors.fogMorn.r * wMorn +
@@ -2529,7 +2850,6 @@ const TrainScene3D = ({
         timeColors.fogEve.b * wEve +
         timeColors.fogNight.b * wNight
     );
-
     if (fogRef.current) fogRef.current.color.copy(timeColors.tmpFog);
     if (bgColorRef.current) bgColorRef.current.copy(timeColors.tmpFog);
 
@@ -2547,31 +2867,53 @@ const TrainScene3D = ({
         timeColors.sunEve.b * wEve +
         timeColors.sunNight.b * wNight
     );
-
     if (dirLightRef.current) {
       dirLightRef.current.color.copy(timeColors.tmpSun);
-      dirLightRef.current.intensity = (2.1 - rainMood * 0.6) * (1 - wNight * 0.65);
+      dirLightRef.current.intensity = (2.15 - rainMood * 0.55) * (1 - wNight * 0.6);
     }
     if (ambLightRef.current) {
-      ambLightRef.current.intensity = (amoledMode ? 0.38 : 0.55) * (1 - wNight * 0.35);
+      ambLightRef.current.intensity = (amoledMode ? 0.42 : 0.6) * (1 - wNight * 0.35);
     }
 
-    const trainPos = curve.getPointAt(clampVal(nextT, 0.001, 0.999));
-    const tangent = curve.getTangentAt(clampVal(nextT, 0.001, 0.999)).normalize();
     const up = new THREE.Vector3(0, 1, 0);
-    const rightVec = new THREE.Vector3().crossVectors(tangent, up).normalize();
+    const speedNorm = Math.min(1, Math.abs(nextT - prevT) / Math.max(dt * 0.04, 0.0001));
+    const swayRoll = Math.sin(state.clock.elapsedTime * 7.5) * 0.006 * speedNorm;
+    const swayBounce = Math.sin(state.clock.elapsedTime * 15.0) * 0.004 * speedNorm;
 
-    if (trainGroupRef.current) {
-      trainGroupRef.current.position.copy(trainPos);
-      trainGroupRef.current.lookAt(trainPos.clone().add(tangent));
-    }
+    // Position each articulated coach independently along the curved track!
+    const alignPartToTrack = (refObj, offsetMeters) => {
+      if (!refObj) return;
+      const partT = clampVal(nextT - offsetMeters / totalLength, 0.002, 0.998);
+      const pos = curve.getPointAt(partT);
+      const tang = curve.getTangentAt(partT).normalize();
+      const tangAhead = curve.getTangentAt(clampVal(partT + 0.006, 0.002, 0.999)).normalize();
+      const crossTurn = new THREE.Vector3().crossVectors(tang, tangAhead).y;
+      const bankRoll = clampVal(crossTurn * 1.8, -0.055, 0.055) + swayRoll;
 
-    if (wheelsRef.current) {
-      const stepDist = (nextT - prevT) * totalLength;
-      wheelsRef.current.children.forEach((axle) => {
+      pos.y += swayBounce;
+      refObj.position.copy(pos);
+      refObj.lookAt(pos.clone().add(tang));
+      refObj.rotateZ(bankRoll);
+    };
+
+    alignPartToTrack(car1Ref.current, 0.0);
+    alignPartToTrack(gangway1Ref.current, 2.55);
+    alignPartToTrack(car2Ref.current, 5.02);
+    alignPartToTrack(gangway2Ref.current, 7.5);
+    alignPartToTrack(car3Ref.current, 9.95);
+
+    // Spin wheels on all 3 coaches proportionally to distance traveled
+    const stepDist = (nextT - prevT) * totalLength;
+    [wheels1Ref.current, wheels2Ref.current, wheels3Ref.current].forEach((wg) => {
+      if (!wg) return;
+      wg.children.forEach((axle) => {
         axle.rotation.x -= stepDist / 0.19;
       });
-    }
+    });
+
+    const trainPos = curve.getPointAt(clampVal(nextT, 0.002, 0.998));
+    const tangent = curve.getTangentAt(clampVal(nextT, 0.002, 0.998)).normalize();
+    const rightVec = new THREE.Vector3().crossVectors(tangent, up).normalize();
 
     const count = stations.length;
     let nearestIdx = 0;
@@ -2608,8 +2950,13 @@ const TrainScene3D = ({
 
       if (requestedMode === 'FPP') {
         fppWeight = 1;
-      } else {
+      } else if (requestedMode === 'TPP') {
         fppWeight = 0;
+      } else {
+        // AUTO mode: cinematic FPP when riding open scenery/bridges, sweeping TPP when entering stations!
+        const nearBridgeOrTunnel =
+          (nextT > 0.14 && nextT < 0.24) || (nextT > 0.89 && nextT < 0.98);
+        fppWeight = nearBridgeOrTunnel ? 0.9 : Math.abs(signedSteps) > 0.32 ? 0.35 : 0.0;
       }
 
       if (signedSteps >= -0.32 && signedSteps < -0.05) {
@@ -2621,11 +2968,13 @@ const TrainScene3D = ({
       }
     } else if (requestedMode === 'FPP') {
       fppWeight = 1;
+    } else if (requestedMode === 'AUTO') {
+      fppWeight = nextT > 0.14 && nextT < 0.24 ? 1 : 0;
     }
 
     const isMobile =
       (size?.width || (typeof window !== 'undefined' ? window.innerWidth : 1024)) < 768;
-    const targetFov = isMobile ? 58 : 50;
+    const targetFov = isMobile ? 60 : 52;
     if (Math.abs(camera.fov - targetFov) > 0.5) {
       camera.fov = targetFov;
       camera.updateProjectionMatrix();
@@ -2639,35 +2988,37 @@ const TrainScene3D = ({
 
     const sideSign = nearestStationInfo?.sideSign || 1;
 
+    // FPP Camera: Unobstructed Cab Nose Panoramic View right ahead of windshield (+3.65m along tangent, +1.48m up)
     const fppPos = trainPos
       .clone()
-      .addScaledVector(tangent, 0.8)
-      .add(new THREE.Vector3(0, 1.05, 0));
+      .addScaledVector(tangent, 3.65)
+      .add(new THREE.Vector3(0, 1.48 + swayBounce, 0));
 
     const aheadTrackPoint = curve
-      .getPointAt(clampVal(nextT + 0.04, 0.001, 0.999))
-      .add(new THREE.Vector3(0, 0.5, 0));
+      .getPointAt(clampVal(nextT + 0.045, 0.002, 0.998))
+      .add(new THREE.Vector3(0, 0.72, 0));
 
     const fppLook = nearestStationInfo
-      ? aheadTrackPoint.clone().lerp(nearestStationInfo.signboardWorldPos, stationLookWeight)
+      ? aheadTrackPoint.clone().lerp(nearestStationInfo.signboardWorldPos, stationLookWeight * 0.75)
       : aheadTrackPoint;
 
+    // TPP Camera: Sweeping scenic angle showing all 3 articulated coaches curving on the rails!
     const defaultTppPos = trainPos
       .clone()
-      .addScaledVector(tangent, -10.5)
-      .addScaledVector(rightVec, sideSign * 3.2)
-      .add(new THREE.Vector3(0, 3.6, 0));
+      .addScaledVector(tangent, -14.2)
+      .addScaledVector(rightVec, sideSign * 4.4)
+      .add(new THREE.Vector3(0, 4.4, 0));
 
     const defaultTppLook = curve
-      .getPointAt(clampVal(nextT + 0.025, 0.001, 0.999))
-      .add(new THREE.Vector3(0, 0.75, 0));
+      .getPointAt(clampVal(nextT - 0.01, 0.002, 0.998))
+      .add(new THREE.Vector3(0, 0.9, 0));
 
     const stationTppPos = nearestStationInfo
       ? nearestStationInfo.pos
           .clone()
-          .addScaledVector(nearestStationInfo.tangent, 7.2)
-          .addScaledVector(nearestStationInfo.right, sideSign * 2.0)
-          .add(new THREE.Vector3(0, 2.1, 0))
+          .addScaledVector(nearestStationInfo.tangent, 7.6)
+          .addScaledVector(nearestStationInfo.right, sideSign * 2.4)
+          .add(new THREE.Vector3(0, 2.2, 0))
       : defaultTppPos;
 
     const stationTppLook = nearestStationInfo
@@ -2688,24 +3039,23 @@ const TrainScene3D = ({
   return (
     <>
       <color ref={bgColorRef} attach="background" args={['#F9A8B8']} />
-      <fogExp2 ref={fogRef} attach="fog" args={['#F9A8B8', 0.0046]} />
+      <fogExp2 ref={fogRef} attach="fog" args={['#F9A8B8', 0.0026]} />
 
-      {/* Dynamic 24-Hour Time-of-Day Sky Dome */}
       <DynamicTimeSkyDome progressRef={currentProgressRef} isDark={amoledMode} />
 
-      <ambientLight ref={ambLightRef} intensity={0.55} color="#FFD8C4" />
+      <ambientLight ref={ambLightRef} intensity={0.6} color="#FFD8C4" />
       <directionalLight
         ref={dirLightRef}
-        position={[35, 42, -55]}
-        intensity={2.1}
+        position={[35, 45, -55]}
+        intensity={2.15}
         color="#FFE0A3"
         castShadow
         shadow-mapSize-width={1024}
         shadow-mapSize-height={1024}
         shadow-camera-near={5}
-        shadow-camera-far={220}
+        shadow-camera-far={240}
       />
-      <hemisphereLight args={['#FDBA74', '#1F2937', 0.55]} />
+      <hemisphereLight args={['#FDBA74', '#1F2937', 0.6]} />
 
       <RealisticTerrain
         curve={curve}
@@ -2714,33 +3064,28 @@ const TrainScene3D = ({
         isDark={amoledMode}
       />
 
+      {/* Crisp Trapezoidal Crushed-Stone Railway Ballast */}
       <mesh geometry={ballastGeo} receiveShadow>
-        <meshStandardMaterial map={assets.gravelTex} roughness={0.95} metalness={0.05} />
+        <meshStandardMaterial map={assets.gravelTex} roughness={0.92} metalness={0.05} />
       </mesh>
 
-      {viaductPillars.map((pil, idx) => (
-        <mesh key={`vpil-${idx}`} position={pil.pos} castShadow receiveShadow>
-          <boxGeometry args={[1.15, pil.height, 0.95]} />
-          <meshStandardMaterial color="#525866" roughness={0.88} metalness={0.08} />
-        </mesh>
-      ))}
-
+      {/* Crisp Steel I-Beam Left & Right Rails */}
       <mesh geometry={leftRailGeo}>
         <meshStandardMaterial
           color="#E2E8F0"
-          metalness={0.95}
-          roughness={0.16}
+          metalness={0.96}
+          roughness={0.14}
           envMap={assets.envTex}
-          envMapIntensity={1.6}
+          envMapIntensity={1.65}
         />
       </mesh>
       <mesh geometry={rightRailGeo}>
         <meshStandardMaterial
           color="#E2E8F0"
-          metalness={0.95}
-          roughness={0.16}
+          metalness={0.96}
+          roughness={0.14}
           envMap={assets.envTex}
-          envMapIntensity={1.6}
+          envMapIntensity={1.65}
         />
       </mesh>
 
@@ -2748,24 +3093,48 @@ const TrainScene3D = ({
         <meshStandardMaterial color="#94A3B8" metalness={0.85} roughness={0.25} />
       </mesh>
 
-      {sleepers.map((tie, idx) => (
-        <mesh key={`tie-${idx}`} position={tie.pos} rotation={tie.rot} receiveShadow>
-          <boxGeometry args={[1.85, 0.09, 0.28]} />
-          <meshStandardMaterial map={assets.woodTex} roughness={0.85} />
-        </mesh>
-      ))}
+      {/* High-FPS Instanced Dense Railway Sleepers + Rail Fastener Plates */}
+      <instancedMesh ref={sleepersMeshRef} args={[null, null, sleepers.length]} receiveShadow>
+        <boxGeometry args={[1.82, 0.09, 0.26]} />
+        <meshStandardMaterial map={assets.woodTex} roughness={0.84} />
+      </instancedMesh>
+      <instancedMesh ref={railClipsMeshRef} args={[null, null, sleepers.length]}>
+        <boxGeometry args={[1.34, 0.03, 0.14]} />
+        <meshStandardMaterial color="#334155" metalness={0.88} roughness={0.32} />
+      </instancedMesh>
 
       <RealisticWorldBiomes
         curve={curve}
-        totalLength={totalLength}
         envTex={assets.envTex}
         cityWindowTex={assets.cityWindowTex}
+        roadTex={assets.roadTex}
         isDark={amoledMode}
       />
 
-      <group ref={trainGroupRef}>
+      {/* 3-Coach Articulated Bending Luxury Train */}
+      <group ref={car1Ref}>
         <group rotation={[0, Math.PI, 0]}>
-          <ExpressTrainModel isDark={amoledMode} wheelsRef={wheelsRef} envTex={assets.envTex} />
+          <LeadLocomotiveCar isDark={amoledMode} wheelsRef={wheels1Ref} envTex={assets.envTex} />
+        </group>
+      </group>
+      <group ref={gangway1Ref}>
+        <group rotation={[0, Math.PI, 0]}>
+          <ArticulatedGangway envTex={assets.envTex} />
+        </group>
+      </group>
+      <group ref={car2Ref}>
+        <group rotation={[0, Math.PI, 0]}>
+          <MiddleDiningCar isDark={amoledMode} wheelsRef={wheels2Ref} envTex={assets.envTex} />
+        </group>
+      </group>
+      <group ref={gangway2Ref}>
+        <group rotation={[0, Math.PI, 0]}>
+          <ArticulatedGangway envTex={assets.envTex} />
+        </group>
+      </group>
+      <group ref={car3Ref}>
+        <group rotation={[0, Math.PI, 0]}>
+          <ObservationTailCar isDark={amoledMode} wheelsRef={wheels3Ref} envTex={assets.envTex} />
         </group>
       </group>
 

@@ -7,7 +7,9 @@ import {
   PhoneOff,
   Maximize2,
   Minimize2,
+  GripHorizontal,
 } from 'lucide-react';
+import { useDraggable } from '../../hooks/useDraggable';
 
 const FloatingCallPiP = ({ webrtc, compactMode = false, onOpenFullScreen }) => {
   const {
@@ -24,6 +26,14 @@ const FloatingCallPiP = ({ webrtc, compactMode = false, onOpenFullScreen }) => {
   const [expanded, setExpanded] = useState(!compactMode);
   const localVideoRef = useRef(null);
   const remoteVideoRef = useRef(null);
+  const { containerRef, style, onPointerDown, reclamp } = useDraggable({
+    initialRight: 12,
+    initialTop: 64,
+  });
+
+  useEffect(() => {
+    reclamp();
+  }, [expanded, reclamp]);
 
   useEffect(() => {
     if (localVideoRef.current && localStream) {
@@ -43,7 +53,10 @@ const FloatingCallPiP = ({ webrtc, compactMode = false, onOpenFullScreen }) => {
 
   return (
     <div
-      className={`fixed z-30 right-3 sm:right-5 top-14 sm:top-16 transition-all duration-300 ${
+      ref={containerRef}
+      style={style}
+      onPointerDown={onPointerDown}
+      className={`z-40 select-none cursor-grab active:cursor-grabbing transition-[width] duration-200 ${
         expanded ? 'w-44 sm:w-56' : 'w-28 sm:w-36'
       }`}
     >
@@ -53,6 +66,10 @@ const FloatingCallPiP = ({ webrtc, compactMode = false, onOpenFullScreen }) => {
             expanded ? 'aspect-[3/4]' : 'aspect-square'
           }`}
         >
+          {/* Subtle drag grip */}
+          <div className="pointer-events-none absolute top-1.5 left-2 z-10 flex items-center rounded-full bg-black/45 px-1.5 py-0.5 text-white/70 backdrop-blur-sm">
+            <GripHorizontal className="h-3 w-3" />
+          </div>
           {remoteStream ? (
             <video
               ref={remoteVideoRef}

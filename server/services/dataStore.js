@@ -1173,6 +1173,41 @@ export const saveAppConfig = async ({ masterPasswordHash, secretWord, herPinHash
   }
 };
 
+export const updateAdminMasterPassword = async (masterPasswordHash) => {
+  await getAppConfig();
+  if (mongoConnected) {
+    let doc = await AppConfig.findOne();
+    if (!doc) {
+      const [herHash, hisHash] = await Promise.all([
+        bcrypt.hash('123456', 10),
+        bcrypt.hash('654321', 10),
+      ]);
+      doc = new AppConfig({
+        masterPassword: masterPasswordHash,
+        secretWord: 'cutting chai',
+        herPin: herHash,
+        hisPin: hisHash,
+        updatedAt: new Date(),
+      });
+    } else {
+      doc.masterPassword = masterPasswordHash;
+      doc.updatedAt = new Date();
+    }
+    await doc.save();
+    const lean = doc.toObject();
+    await cacheSet('app_config', JSON.stringify(lean), 3600);
+    return lean;
+  }
+
+  fallbackAppConfig = {
+    ...(fallbackAppConfig || { _id: 'singleton_config', secretWord: 'cutting chai' }),
+    masterPassword: masterPasswordHash,
+    updatedAt: new Date().toISOString(),
+  };
+  await cacheSet('app_config', JSON.stringify(fallbackAppConfig), 3600);
+  return fallbackAppConfig;
+};
+
 export const resetGenesisState = async () => {
   if (mongoConnected) {
     await AppConfig.deleteMany({});

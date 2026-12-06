@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 
 import { useSocket } from '../../contexts/SocketContext';
+import { useDraggable } from '../../hooks/useDraggable';
 
 const formatDuration = (seconds = 0) => {
   const mins = Math.floor(seconds / 60);
@@ -61,6 +62,11 @@ const FullScreenCallView = ({
   const [floatingEmoji, setFloatingEmoji] = useState(null);
   const [fitMode, setFitMode] = useState('fit'); // 'fit' (uncropped wide angle) | 'fill' (cropped full screen)
   const [callStatusText, setCallStatusText] = useState('');
+  const {
+    containerRef: selfPipRef,
+    style: selfPipStyle,
+    onPointerDown: selfPipPointerDown,
+  } = useDraggable({ initialRight: 14, initialTop: 84 });
 
   useEffect(() => {
     if (!callResponse) return;
@@ -243,15 +249,20 @@ const FullScreenCallView = ({
         )}
       </div>
 
-      {/* Self Preview Picture-in-Picture (Upper right corner, leaves bottom stage completely unobstructed) */}
+      {/* Self Preview Picture-in-Picture (Draggable anywhere on screen) */}
       {callActive && localStream && !camOff && (
-        <div className="absolute right-3 sm:right-5 top-20 sm:top-24 z-20 w-20 sm:w-28 aspect-[9/16] max-h-44 overflow-hidden rounded-2xl border border-white/25 bg-black shadow-2xl backdrop-blur-md">
+        <div
+          ref={selfPipRef}
+          style={selfPipStyle}
+          onPointerDown={selfPipPointerDown}
+          className="z-20 w-20 sm:w-28 aspect-[9/16] max-h-44 overflow-hidden rounded-2xl border border-white/25 bg-black shadow-2xl backdrop-blur-md cursor-grab active:cursor-grabbing"
+        >
           <video
             ref={localVideoRef}
             autoPlay
             muted
             playsInline
-            className={`h-full w-full object-cover ${
+            className={`pointer-events-none h-full w-full object-cover ${
               facingMode === 'user' ? 'scale-x-[-1]' : ''
             }`}
           />

@@ -1,8 +1,12 @@
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import {
   getAppConfig,
   saveAppConfig,
+  updateAdminMasterPassword,
   resetGenesisState,
   recordActivity,
 } from '../services/dataStore.js';
@@ -12,6 +16,20 @@ import {
   verifyAdminSessionToken,
 } from '../middlewares/authMiddleware.js';
 import { sendSuccess, sendError } from '../middlewares/errorHandler.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PASSWORD_SETUP_FILE = path.resolve(__dirname, '../passwordsetup.json');
+
+const passwordSetupSchema = z
+  .object({
+    password: z.string().min(6, 'Password must be at least 6 characters').max(64),
+    confirmPassword: z.string().min(6).max(64),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: 'Passwords do not match.',
+    path: ['confirmPassword'],
+  });
 
 const verifySchema = z.object({
   secretWord: z
@@ -112,11 +130,75 @@ export const getAdminStatus = async (req, res, next) => {
     }
 
     const genesisRequired = !config;
+    const passwordSetupRequired = fs.existsSync(PASSWORD_SETUP_FILE);
     return sendSuccess(res, {
       genesisRequired,
+      passwordSetupRequired,
       initialized: !genesisRequired,
       authenticated: isAuthenticated,
     });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/v1/auth/admin/password-setup
+ * One-time admin password setup gated by `server/passwordsetup.json`.
+ * Automatically deletes `server/passwordsetup.json` once the password is set.
+ */
+export const completePasswordSetup = async (req, res, next) => {
+  try {
+    if (!fs.existsSync(PASSWORD_SETUP_FILE)) {
+      return sendError(
+        res,
+        403,
+        'FORBIDDEN',
+        'Admin password setup has already been completed.'
+      );
+    }
+
+    const parsed = passwordSetupSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return sendError(
+        res,
+        400,
+        'VALIDATION_ERROR',
+        parsed.error.errors.map((e) => e.message).join(', ')
+      );
+    }
+
+    const { password } = parsed.data;
+    const passwordHash = await bcrypt.hash(password.trim(), 10);
+    await updateAdminMasterPassword(passwordHash);
+
+    // Auto-delete passwordsetup.json immediately after saving the password
+    try {
+      await fs.promises.unlink(PASSWORD_SETUP_FILE);
+    } catch (unlinkErr) {
+      if (unlinkErr?.code !== 'ENOENT') {
+        throw unlinkErr;
+      }
+    }
+
+    await recordActivity('ADMIN', 'Completed first-time admin password setup (setup file deleted)');
+
+    const sessionToken = signAdminSessionToken();
+    res.cookie('admin_session', sessionToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      maxAge: 24 * 60 * 60 * 1000,
+    });
+
+    return sendSuccess(
+      res,
+      {
+        message: 'Admin password configured successfully. Setup file removed.',
+        adminToken: sessionToken,
+      },
+      201
+    );
   } catch (err) {
     next(err);
   }
@@ -190,6 +272,15 @@ export const initializeGenesis = async (req, res, next) => {
  */
 export const adminLogin = async (req, res, next) => {
   try {
+    if (fs.existsSync(PASSWORD_SETUP_FILE)) {
+      return sendError(
+        res,
+        403,
+        'PASSWORD_SETUP_REQUIRED',
+        'First-time admin password setup must be completed first.'
+      );
+    }
+
     const { masterPassword } = req.body || {};
     const input = (masterPassword || '').trim();
 
@@ -200,10 +291,7 @@ export const adminLogin = async (req, res, next) => {
     const config = await getAppConfig();
     let valid = false;
 
-    // Support master credentials or database bcrypt hash
-    if (input === 'chronos2026' || input === 'prodev') {
-      valid = true;
-    } else if (config?.masterPassword) {
+    if (config?.masterPassword) {
       valid = await bcrypt.compare(input, config.masterPassword).catch(() => false);
     }
 

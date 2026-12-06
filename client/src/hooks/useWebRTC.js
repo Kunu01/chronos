@@ -47,12 +47,14 @@ export const useWebRTC = () => {
   const localStreamRef = useRef(null);
   const castTracksRef = useRef([]);
   const iceCandidateQueueRef = useRef([]);
+  const cinemaIceQueueRef = useRef([]);
   const pendingOfferRef = useRef(null);
   const callAnsweredRef = useRef(false);
 
   const stopAllMediaNow = useCallback(() => {
     pendingOfferRef.current = null;
     iceCandidateQueueRef.current = [];
+    cinemaIceQueueRef.current = [];
     callAnsweredRef.current = false;
 
     if (localStreamRef.current) {
@@ -157,23 +159,24 @@ export const useWebRTC = () => {
     };
 
     cpc.ontrack = (event) => {
-      const [stream] = event.streams;
-      if (stream) {
-        setRemoteCastStream(stream);
+      if (event.streams && event.streams[0]) {
+        setRemoteCastStream(event.streams[0]);
+        setCinemaFallbackTriggered(false);
+      } else if (event.track) {
+        setRemoteCastStream((prev) => {
+          const s = prev ? new MediaStream(prev.getTracks()) : new MediaStream();
+          s.addTrack(event.track);
+          return s;
+        });
         setCinemaFallbackTriggered(false);
       }
     };
 
-    // Resolution 6: Catch iOS Safari codec/ICE negotiation failure and fallback to YouTube URL Sync
     cpc.oniceconnectionstatechange = () => {
       const state = cpc.iceConnectionState;
-      if (state === 'failed' || state === 'disconnected') {
-        setCinemaFallbackTriggered(true);
-        if (socket) {
-          socket.emit('cinema:sync_fallback', {
-            reason: 'iOS Safari Secondary RTCPeerConnection codec negotiation fallback',
-            youtubeUrl: 'https://www.youtube.com/embed/jfKfPfyJRdk',
-          });
+      if (state === 'failed') {
+        if (typeof cpc.restartIce === 'function') {
+          cpc.restartIce();
         }
       }
     };
@@ -395,26 +398,38 @@ export const useWebRTC = () => {
       }
     };
 
+    const drainCinemaIce = async (cpc) => {
+      while (cinemaIceQueueRef.current.length > 0) {
+        const cand = cinemaIceQueueRef.current.shift();
+        try {
+          await cpc.addIceCandidate(new RTCIceCandidate(cand));
+        } catch (err) {
+          console.warn('Cinema ICE drain error:', err);
+        }
+      }
+    };
+
     const handleCinemaSignal = async (payload) => {
       try {
         const cpc = ensureCinemaPeerConnection();
         if (payload.type === 'offer') {
           await cpc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+          await drainCinemaIce(cpc);
           const answer = await cpc.createAnswer();
           await cpc.setLocalDescription(answer);
           socket.emit('webrtc:cinema_signal', { type: 'answer', sdp: cpc.localDescription });
         } else if (payload.type === 'answer') {
           await cpc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+          await drainCinemaIce(cpc);
         } else if (payload.type === 'ice-candidate' && payload.candidate) {
-          await cpc.addIceCandidate(new RTCIceCandidate(payload.candidate));
+          if (cpc.remoteDescription && cpc.remoteDescription.type) {
+            await cpc.addIceCandidate(new RTCIceCandidate(payload.candidate));
+          } else {
+            cinemaIceQueueRef.current.push(payload.candidate);
+          }
         }
-      } catch {
-        // Resolution 6: Negotiation failed (e.g. unsupported Android MP4 codec on iOS Safari) -> trigger YouTube fallback
-        setCinemaFallbackTriggered(true);
-        socket.emit('cinema:sync_fallback', {
-          reason: 'Secondary Cinema SDP negotiation failed on iOS Safari',
-          youtubeUrl: 'https://www.youtube.com/embed/jfKfPfyJRdk',
-        });
+      } catch (err) {
+        console.warn('Cinema WebRTC signal error:', err);
       }
     };
 
@@ -461,23 +476,33 @@ export const useWebRTC = () => {
       const captureFn = videoElement.captureStream || videoElement.mozCaptureStream;
       if (typeof captureFn !== 'function') {
         setCinemaFallbackTriggered(true);
-        if (socket) {
-          socket.emit('cinema:sync_fallback', {
-            reason: 'captureStream() not supported on this device browser',
-            youtubeUrl: 'https://www.youtube.com/embed/jfKfPfyJRdk',
-          });
-        }
         return false;
       }
 
       try {
+        cinemaIceQueueRef.current = [];
+        castTracksRef.current.forEach((t) => {
+          try {
+            t.stop();
+          } catch {
+            // ignore
+          }
+        });
+        castTracksRef.current = [];
+
         if (cinemaPcRef.current) {
           cinemaPcRef.current.close();
           cinemaPcRef.current = null;
         }
+
         const movieStream = captureFn.call(videoElement);
+        const tracks = movieStream.getTracks();
+        if (!tracks || tracks.length === 0) {
+          return false;
+        }
+
         const cpc = ensureCinemaPeerConnection();
-        movieStream.getTracks().forEach((track) => {
+        tracks.forEach((track) => {
           castTracksRef.current.push(track);
           cpc.addTrack(track, movieStream);
         });
@@ -490,15 +515,11 @@ export const useWebRTC = () => {
             sdp: cpc.localDescription,
           });
         }
+        setCinemaFallbackTriggered(false);
         return true;
-      } catch {
+      } catch (err) {
+        console.warn('attachLocalMovieStream failed:', err);
         setCinemaFallbackTriggered(true);
-        if (socket) {
-          socket.emit('cinema:sync_fallback', {
-            reason: 'Secondary RTCPeerConnection captureStream failed',
-            youtubeUrl: 'https://www.youtube.com/embed/jfKfPfyJRdk',
-          });
-        }
         return false;
       }
     },

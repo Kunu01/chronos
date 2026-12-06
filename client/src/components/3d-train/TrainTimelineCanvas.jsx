@@ -138,7 +138,7 @@ const TrainTimelineCanvas = ({
       lastTime = now;
 
       if (autopilotRef.current) {
-        let next = targetProgressRef.current + 0.038 * dt;
+        let next = targetProgressRef.current + 0.022 * dt;
         if (next > 0.94) next = 0.06;
         targetProgressRef.current = next;
         updateProgressBarDom(next);

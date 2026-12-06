@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Play,
@@ -9,10 +9,11 @@ import {
   Music,
   ChevronDown,
   ChevronUp,
-  X,
   Minimize2,
+  GripVertical,
 } from 'lucide-react';
 import { useMusic } from '../../contexts/MusicContext';
+import { useDraggable } from '../../hooks/useDraggable';
 
 const VaultMusicPlayer = () => {
   const {
@@ -28,23 +29,43 @@ const VaultMusicPlayer = () => {
 
   const [expanded, setExpanded] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState(false);
+  const { containerRef, style, onPointerDown, wasDragged, reclamp } = useDraggable({
+    initialRight: 12,
+    initialTop: 56,
+  });
+
+  useEffect(() => {
+    reclamp();
+  }, [expanded, mobileExpanded, reclamp]);
 
   if (!currentTrack) return null;
 
   return (
-    <div className="fixed top-[max(env(safe-area-inset-top,0px)+48px,54px)] right-2.5 sm:top-4 sm:right-4 z-30 pointer-events-auto font-sans select-none max-w-[calc(100vw-20px)]">
-      {/* Mobile Compact Trigger Pill (When collapsed on mobile to avoid overlapping Dynamic Island and controls) */}
+    <div
+      ref={containerRef}
+      style={style}
+      onPointerDown={onPointerDown}
+      className="z-30 pointer-events-auto font-sans select-none max-w-[calc(100vw-16px)] cursor-grab active:cursor-grabbing"
+    >
+      {/* Mobile Compact Trigger Pill (Draggable anywhere; tap to expand) */}
       <div className="sm:hidden">
         {!mobileExpanded ? (
-          <motion.button
-            type="button"
+          <motion.div
+            role="button"
+            tabIndex={0}
             initial={{ scale: 0.9, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
-            whileTap={{ scale: 0.92 }}
-            onClick={() => setMobileExpanded(true)}
+            whileTap={{ scale: 0.95 }}
+            onClick={() => {
+              if (!wasDragged()) setMobileExpanded(true);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') setMobileExpanded(true);
+            }}
             className="flex items-center gap-2 rounded-full border border-rose-500/40 bg-neutral-950/90 px-3 py-1.5 text-rose-300 shadow-[0_4px_24px_rgba(244,63,94,0.35)] backdrop-blur-xl"
-            title="Open Vault Soundtrack"
+            title="Drag to move or tap to expand"
           >
+            <GripVertical className="h-3 w-3 text-neutral-500 shrink-0" />
             {isPlaying ? (
               <div className="flex items-end justify-center gap-0.5 h-3.5 w-3.5">
                 <span className="w-0.5 bg-rose-400 rounded-full animate-[pulse_0.6s_ease-in-out_infinite] h-2.5" />
@@ -58,7 +79,7 @@ const VaultMusicPlayer = () => {
               {currentTrack.title || 'Music'}
             </span>
             <span className="flex h-1.5 w-1.5 rounded-full bg-rose-400 animate-ping" />
-          </motion.button>
+          </motion.div>
         ) : null}
       </div>
 
@@ -69,7 +90,8 @@ const VaultMusicPlayer = () => {
           animate={{ opacity: 1, y: 0, scale: 1 }}
           className="rounded-2xl border border-white/15 bg-neutral-950/90 p-2 sm:p-2.5 shadow-[0_12px_40px_rgba(0,0,0,0.7)] backdrop-blur-2xl"
         >
-          <div className="flex items-center gap-2 sm:gap-2.5">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <GripVertical className="h-3.5 w-3.5 text-neutral-500 shrink-0" />
             {/* Animated Equalizer / Play-Pause */}
             <button
               type="button"

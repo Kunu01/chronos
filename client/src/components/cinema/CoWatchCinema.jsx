@@ -35,6 +35,9 @@ const extractYoutubeVideoId = (rawUrl) => {
     if (u.pathname.includes('/shorts/')) {
       return u.pathname.split('/shorts/')[1]?.split('/')[0]?.slice(0, 11) || null;
     }
+    if (u.pathname.includes('/live/')) {
+      return u.pathname.split('/live/')[1]?.split('/')[0]?.slice(0, 11) || null;
+    }
     const v = u.searchParams.get('v');
     if (v) return v.slice(0, 11);
   } catch {
@@ -77,10 +80,13 @@ const CoWatchCinema = ({ webrtc }) => {
   const ytContainerRef = useRef(null);
   const ytPlayerRef = useRef(null);
   const suppressSyncRef = useRef(false);
+  const hasAutoCastRef = useRef(false);
 
   const [mode, setMode] = useState('LOCAL_CAST'); // 'LOCAL_CAST' | 'YOUTUBE_SYNC'
   const [localFileUrl, setLocalFileUrl] = useState(null);
   const [localFileName, setLocalFileName] = useState('');
+  const [isCasting, setIsCasting] = useState(false);
+  const [castNotice, setCastNotice] = useState('');
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -111,6 +117,8 @@ const CoWatchCinema = ({ webrtc }) => {
   useEffect(() => {
     if (videoRef.current && remoteCastStream && !localFileUrl) {
       videoRef.current.srcObject = remoteCastStream;
+      videoRef.current.play().catch(() => {});
+      setMode('LOCAL_CAST');
     }
   }, [remoteCastStream, localFileUrl]);
 
@@ -209,7 +217,7 @@ const CoWatchCinema = ({ webrtc }) => {
       suppressSyncRef.current = true;
       setTimeout(() => {
         suppressSyncRef.current = false;
-      }, 550);
+      }, 1200);
     };
 
     const handleControl = (payload) => {
@@ -292,28 +300,35 @@ const CoWatchCinema = ({ webrtc }) => {
 
   useEffect(() => {
     if (cinemaFallbackTriggered) {
-      setMode('YOUTUBE_SYNC');
-      if (!youtubeVideoId) {
-        setYoutubeVideoId('jfKfPfyJRdk');
-      }
+      setIsCasting(false);
+      setCastNotice('Live stream casting is not supported on this browser/codec. Try MP4/WebM or YouTube Sync.');
     }
-  }, [cinemaFallbackTriggered, youtubeVideoId]);
+  }, [cinemaFallbackTriggered]);
 
   const handleSelectMovieFile = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (localFileUrl) URL.revokeObjectURL(localFileUrl);
     const url = URL.createObjectURL(file);
+    hasAutoCastRef.current = false;
+    setIsCasting(false);
+    setCastNotice('');
     setLocalFileUrl(url);
     setLocalFileName(file.name);
     setMode('LOCAL_CAST');
     setIsPlaying(false);
   };
 
-  const handleStartLiveCast = async () => {
-    if (!videoRef.current) return;
-    await attachLocalMovieStream(videoRef.current);
-  };
+  const handleStartLiveCast = useCallback(async () => {
+    if (!videoRef.current) return false;
+    setCastNotice('');
+    const ok = await attachLocalMovieStream(videoRef.current);
+    setIsCasting(Boolean(ok));
+    if (!ok) {
+      setCastNotice('Could not start video stream. Ensure video is playing or use MP4/WebM / YouTube Sync.');
+    }
+    return ok;
+  }, [attachLocalMovieStream]);
 
   const handleShareYoutubeUrl = (e) => {
     e.preventDefault();
@@ -372,7 +387,7 @@ const CoWatchCinema = ({ webrtc }) => {
     }
   };
 
-  const togglePlayPause = () => {
+  const togglePlayPause = async () => {
     if (youtubeMode && ytPlayerRef.current) {
       const player = ytPlayerRef.current;
       const nowTime = player.getCurrentTime?.() || currentTime;
@@ -388,15 +403,19 @@ const CoWatchCinema = ({ webrtc }) => {
       }
       setTimeout(() => {
         suppressSyncRef.current = false;
-      }, 500);
+      }, 1200);
       return;
     }
 
     const vid = videoRef.current;
     if (!vid) return;
     if (vid.paused) {
-      vid.play().catch(() => {});
+      await vid.play().catch(() => {});
       setIsPlaying(true);
+      if (isHost && !hasAutoCastRef.current) {
+        hasAutoCastRef.current = true;
+        handleStartLiveCast();
+      }
       emitSyncAction('PLAY', vid.currentTime);
     } else {
       vid.pause();
@@ -458,9 +477,19 @@ const CoWatchCinema = ({ webrtc }) => {
             <video
               ref={videoRef}
               src={localFileUrl || undefined}
+              autoPlay
               playsInline
               onTimeUpdate={() => setCurrentTime(videoRef.current?.currentTime || 0)}
               onLoadedMetadata={() => setDuration(videoRef.current?.duration || 0)}
+              onLoadedData={() => {
+                if (isHost && !hasAutoCastRef.current) {
+                  hasAutoCastRef.current = true;
+                  handleStartLiveCast();
+                }
+              }}
+              onError={() => {
+                setCastNotice('This video format/codec is not supported by your browser. Try MP4 (H.264) or WebM.');
+              }}
               onPlay={() => setIsPlaying(true)}
               onPause={() => setIsPlaying(false)}
               className="h-full w-full object-contain bg-black"
@@ -473,7 +502,7 @@ const CoWatchCinema = ({ webrtc }) => {
                 Choose Video
                 <input
                   type="file"
-                  accept="video/mp4,video/webm,video/quicktime"
+                  accept="video/*"
                   onChange={handleSelectMovieFile}
                   className="hidden"
                 />
@@ -481,6 +510,12 @@ const CoWatchCinema = ({ webrtc }) => {
             </div>
           )}
         </div>
+
+        {castNotice && (
+          <p className="text-center text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-xl px-3 py-1.5 shrink-0">
+            {castNotice}
+          </p>
+        )}
 
         {/* Shared Transport Control Bar (Works for both YouTube & Local Video) */}
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-zinc-900/90 px-3 py-1.5 backdrop-blur-md shrink-0">
@@ -518,10 +553,14 @@ const CoWatchCinema = ({ webrtc }) => {
               <button
                 type="button"
                 onClick={handleStartLiveCast}
-                className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/30"
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition ${
+                  isCasting
+                    ? 'bg-emerald-500/30 text-emerald-200 border border-emerald-400/40'
+                    : 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
+                }`}
               >
-                <Radio className="h-3 w-3" />
-                Cast
+                <Radio className={`h-3 w-3 ${isCasting ? 'animate-pulse' : ''}`} />
+                {isCasting ? 'Casting' : 'Cast'}
               </button>
             )}
           </div>
@@ -570,7 +609,7 @@ const CoWatchCinema = ({ webrtc }) => {
               {localFileUrl ? 'Change Video' : 'Select Local Video'}
               <input
                 type="file"
-                accept="video/mp4,video/webm,video/quicktime"
+                accept="video/*"
                 onChange={handleSelectMovieFile}
                 className="hidden"
               />

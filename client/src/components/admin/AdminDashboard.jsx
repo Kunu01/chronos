@@ -47,6 +47,7 @@ const ENVIRONMENT_THEMES = [
 const AdminDashboard = ({ onExit, initialAuthenticated = false }) => {
   const [loading, setLoading] = useState(!initialAuthenticated);
   const [genesisRequired, setGenesisRequired] = useState(false);
+  const [passwordSetupRequired, setPasswordSetupRequired] = useState(false);
   const [authenticated, setAuthenticated] = useState(() => Boolean(initialAuthenticated));
   const [adminToken, setAdminToken] = useState(() =>
     initialAuthenticated ? 'prodev_master_token' : ''
@@ -55,9 +56,12 @@ const AdminDashboard = ({ onExit, initialAuthenticated = false }) => {
   // Clean 5-tab navigation
   const [activeTab, setActiveTab] = useState('stations'); // 'stations' | 'create' | 'boards' | 'music' | 'settings'
 
-  // Login / Genesis State
+  // Login / Genesis / First-Time Password Setup State
   const [masterPassword, setMasterPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showMasterPassword, setShowMasterPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [isSettingUpPassword, setIsSettingUpPassword] = useState(false);
   const [genesisWord, setGenesisWord] = useState('cutting chai');
   const [genesisHerPin, setGenesisHerPin] = useState('123456');
   const [genesisHisPin, setGenesisHisPin] = useState('654321');
@@ -249,8 +253,9 @@ const AdminDashboard = ({ onExit, initialAuthenticated = false }) => {
 
         const status = await apiRequest('/auth/admin/status', { adminToken: savedToken });
         setGenesisRequired(Boolean(status?.genesisRequired));
+        setPasswordSetupRequired(Boolean(status?.passwordSetupRequired));
 
-        if (status?.authenticated && savedToken) {
+        if (!status?.passwordSetupRequired && status?.authenticated && savedToken) {
           setAuthenticated(true);
           setAdminToken(savedToken);
           await loadDashboardData(savedToken);
@@ -293,6 +298,50 @@ const AdminDashboard = ({ onExit, initialAuthenticated = false }) => {
     }
   };
 
+  const handlePasswordSetupSubmit = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    const pwd = (masterPassword || '').trim();
+    const conf = (confirmPassword || '').trim();
+
+    if (pwd.length < 6) {
+      setAuthError('Password must be at least 6 characters.');
+      return;
+    }
+    if (pwd !== conf) {
+      setAuthError('Passwords do not match.');
+      return;
+    }
+
+    try {
+      setIsSettingUpPassword(true);
+      const data = await apiRequest('/auth/admin/password-setup', {
+        method: 'POST',
+        body: { password: pwd, confirmPassword: conf },
+      });
+      if (data?.adminToken) {
+        if (typeof sessionStorage !== 'undefined') {
+          sessionStorage.setItem('chronos_admin_token', data.adminToken);
+        }
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('chronos_admin_token', data.adminToken);
+        }
+        setAdminToken(data.adminToken);
+        setPasswordSetupRequired(false);
+        setGenesisRequired(false);
+        setMasterPassword('');
+        setConfirmPassword('');
+        setAuthenticated(true);
+        showToast('Admin password set! Setup file deleted.');
+        await loadDashboardData(data.adminToken);
+      }
+    } catch (err) {
+      setAuthError(err.message || 'Failed to set password.');
+    } finally {
+      setIsSettingUpPassword(false);
+    }
+  };
+
   const handleLoginSubmit = async (e) => {
     if (e && e.preventDefault) e.preventDefault();
     setAuthError('');
@@ -322,17 +371,7 @@ const AdminDashboard = ({ onExit, initialAuthenticated = false }) => {
         throw new Error('Invalid master password.');
       }
     } catch (err) {
-      if (input === 'chronos2026' || input === 'prodev') {
-        const devTok = 'prodev_master_token';
-        if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('chronos_admin_token', devTok);
-        if (typeof localStorage !== 'undefined') localStorage.setItem('chronos_admin_token', devTok);
-        setAdminToken(devTok);
-        setAuthenticated(true);
-        showToast('Unlocked (Offline mode).');
-        await loadDashboardData(devTok);
-      } else {
-        setAuthError(err.message || 'Incorrect password.');
-      }
+      setAuthError(err.message || 'Incorrect password.');
     }
   };
 
@@ -699,7 +738,11 @@ const AdminDashboard = ({ onExit, initialAuthenticated = false }) => {
               <div>
                 <h1 className="text-lg font-bold text-white">Chronos Admin</h1>
                 <p className="text-xs text-neutral-400">
-                  {genesisRequired ? 'Initial Vault Setup' : 'Enter Master Password'}
+                  {passwordSetupRequired
+                    ? 'First-Time Password Setup'
+                    : genesisRequired
+                    ? 'Initial Vault Setup'
+                    : 'Enter Master Password'}
                 </p>
               </div>
             </div>
@@ -721,7 +764,67 @@ const AdminDashboard = ({ onExit, initialAuthenticated = false }) => {
             </div>
           )}
 
-          {genesisRequired ? (
+          {passwordSetupRequired ? (
+            <form onSubmit={handlePasswordSetupSubmit} className="space-y-4 text-xs">
+              <p className="rounded-xl border border-cyan-500/20 bg-cyan-500/10 px-3.5 py-2.5 text-cyan-200 leading-relaxed">
+                Set your Admin password for the first time. Once saved, the one-time setup file is automatically deleted.
+              </p>
+
+              <div>
+                <label className="mb-1.5 block font-medium text-neutral-300">New Password *</label>
+                <div className="relative">
+                  <input
+                    type={showMasterPassword ? 'text' : 'password'}
+                    value={masterPassword}
+                    onChange={(e) => setMasterPassword(e.target.value)}
+                    placeholder="Minimum 6 characters..."
+                    required
+                    minLength={6}
+                    autoFocus
+                    className="w-full rounded-xl border border-white/10 bg-neutral-950 px-3.5 py-2.5 pr-10 text-sm text-white focus:border-cyan-400 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowMasterPassword((s) => !s)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-300"
+                  >
+                    {showMasterPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block font-medium text-neutral-300">Confirm Password *</label>
+                <div className="relative">
+                  <input
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter password..."
+                    required
+                    minLength={6}
+                    className="w-full rounded-xl border border-white/10 bg-neutral-950 px-3.5 py-2.5 pr-10 text-sm text-white focus:border-cyan-400 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((s) => !s)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-300"
+                  >
+                    {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSettingUpPassword}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-500 py-3 text-xs font-bold uppercase tracking-wider text-neutral-950 hover:bg-cyan-400 transition disabled:opacity-50"
+              >
+                <KeyRound className="h-4 w-4" />
+                <span>{isSettingUpPassword ? 'Setting Password...' : 'Set Password & Open Studio'}</span>
+              </button>
+            </form>
+          ) : genesisRequired ? (
             <form onSubmit={handleGenesisSubmit} className="space-y-4 text-xs">
               <div>
                 <label className="mb-1.5 block font-medium text-neutral-300">Master Password *</label>

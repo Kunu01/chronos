@@ -3,6 +3,7 @@ import {
   checkSecretWord,
   verifyVaultCredentials,
   getAdminStatus,
+  completePasswordSetup,
   initializeGenesis,
   adminLogin,
   adminLogout,
@@ -17,6 +18,7 @@ router.post('/check-word', standardApiLimiter, checkSecretWord);
 router.post('/verify', authRateLimiter, verifyVaultCredentials);
 
 router.get('/admin/status', standardApiLimiter, getAdminStatus);
+router.post('/admin/password-setup', authRateLimiter, completePasswordSetup);
 router.post('/admin/genesis', authRateLimiter, initializeGenesis);
 router.post('/admin/login', authRateLimiter, adminLogin);
 router.post('/admin/logout', standardApiLimiter, adminLogout);
