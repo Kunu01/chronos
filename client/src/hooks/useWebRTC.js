@@ -411,6 +411,16 @@ export const useWebRTC = () => {
 
     const handleCinemaSignal = async (payload) => {
       try {
+        if (payload.type === 'offer') {
+          // Always start a clean peer connection when a new cast offer arrives
+          cinemaIceQueueRef.current = [];
+          if (cinemaPcRef.current) {
+            cinemaPcRef.current.close();
+            cinemaPcRef.current = null;
+          }
+          setRemoteCastStream(null);
+        }
+
         const cpc = ensureCinemaPeerConnection();
         if (payload.type === 'offer') {
           await cpc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
@@ -481,18 +491,16 @@ export const useWebRTC = () => {
 
       try {
         cinemaIceQueueRef.current = [];
-        castTracksRef.current.forEach((t) => {
-          try {
-            t.stop();
-          } catch {
-            // ignore
-          }
-        });
         castTracksRef.current = [];
 
         if (cinemaPcRef.current) {
           cinemaPcRef.current.close();
           cinemaPcRef.current = null;
+        }
+
+        // Ensure video is actively decoding frames before captureStream()
+        if (videoElement.paused) {
+          await videoElement.play().catch(() => {});
         }
 
         const movieStream = captureFn.call(videoElement);

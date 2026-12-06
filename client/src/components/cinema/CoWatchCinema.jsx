@@ -8,6 +8,7 @@ import {
   Radio,
   Link2,
   Film,
+  Volume2,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
@@ -87,6 +88,7 @@ const CoWatchCinema = ({ webrtc }) => {
   const [localFileName, setLocalFileName] = useState('');
   const [isCasting, setIsCasting] = useState(false);
   const [castNotice, setCastNotice] = useState('');
+  const [remoteMutedTapNeeded, setRemoteMutedTapNeeded] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -113,14 +115,48 @@ const CoWatchCinema = ({ webrtc }) => {
     [socket, role, youtubeMode, youtubeVideoId, localFileName]
   );
 
-  // Attach WebRTC remote movie stream if no local video loaded
+  // When partner starts a new WebRTC movie stream, clear any stale local file and play the stream
   useEffect(() => {
-    if (videoRef.current && remoteCastStream && !localFileUrl) {
-      videoRef.current.srcObject = remoteCastStream;
-      videoRef.current.play().catch(() => {});
-      setMode('LOCAL_CAST');
+    if (!remoteCastStream) return;
+    setLocalFileUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setLocalFileName('');
+    setIsCasting(false);
+    setMode('LOCAL_CAST');
+
+    const vid = videoRef.current;
+    if (vid) {
+      vid.removeAttribute('src');
+      vid.srcObject = remoteCastStream;
+      vid.muted = false;
+      vid
+        .play()
+        .then(() => {
+          setRemoteMutedTapNeeded(false);
+          setIsPlaying(true);
+        })
+        .catch(() => {
+          // Browser blocked unmuted autoplay -> start muted so video renders immediately + show unmute tap pill
+          vid.muted = true;
+          vid.play().catch(() => {});
+          setRemoteMutedTapNeeded(true);
+          setIsPlaying(true);
+        });
     }
-  }, [remoteCastStream, localFileUrl]);
+  }, [remoteCastStream]);
+
+  // When host selects a local file, ensure srcObject is cleared so src={localFileUrl} renders cleanly
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid || !localFileUrl) return;
+    if (vid.srcObject) {
+      vid.srcObject = null;
+    }
+    vid.muted = false;
+    setRemoteMutedTapNeeded(false);
+  }, [localFileUrl]);
 
   // Mount & sync YouTube IFrame Player API
   useEffect(() => {
@@ -261,10 +297,11 @@ const CoWatchCinema = ({ webrtc }) => {
         return;
       }
 
-      // Apply to Local HTML5 Video
+      // Apply to Local HTML5 Video (only seek if playing a local file, not a live WebRTC MediaStream)
       const vid = videoRef.current;
       if (!vid) return;
-      if (payload.action === 'SEEK' || Math.abs(vid.currentTime - targetTime) > 0.45) {
+      const isLiveStream = Boolean(vid.srcObject);
+      if (!isLiveStream && (payload.action === 'SEEK' || Math.abs(vid.currentTime - targetTime) > 0.45)) {
         vid.currentTime = targetTime;
         setCurrentTime(targetTime);
       }
@@ -272,7 +309,7 @@ const CoWatchCinema = ({ webrtc }) => {
         vid.play().catch(() => {});
         setIsPlaying(true);
       } else if (payload.action === 'PAUSE') {
-        vid.pause();
+        if (!isLiveStream) vid.pause();
         setIsPlaying(false);
       }
     };
@@ -474,26 +511,44 @@ const CoWatchCinema = ({ webrtc }) => {
               </div>
             )
           ) : localFileUrl || remoteCastStream ? (
-            <video
-              ref={videoRef}
-              src={localFileUrl || undefined}
-              autoPlay
-              playsInline
-              onTimeUpdate={() => setCurrentTime(videoRef.current?.currentTime || 0)}
-              onLoadedMetadata={() => setDuration(videoRef.current?.duration || 0)}
-              onLoadedData={() => {
-                if (isHost && !hasAutoCastRef.current) {
-                  hasAutoCastRef.current = true;
-                  handleStartLiveCast();
-                }
-              }}
-              onError={() => {
-                setCastNotice('This video format/codec is not supported by your browser. Try MP4 (H.264) or WebM.');
-              }}
-              onPlay={() => setIsPlaying(true)}
-              onPause={() => setIsPlaying(false)}
-              className="h-full w-full object-contain bg-black"
-            />
+            <>
+              <video
+                ref={videoRef}
+                src={localFileUrl || undefined}
+                autoPlay
+                playsInline
+                onTimeUpdate={() => setCurrentTime(videoRef.current?.currentTime || 0)}
+                onLoadedMetadata={() => setDuration(videoRef.current?.duration || 0)}
+                onLoadedData={() => {
+                  if (isHost && !hasAutoCastRef.current) {
+                    hasAutoCastRef.current = true;
+                    handleStartLiveCast();
+                  }
+                }}
+                onError={() => {
+                  setCastNotice('This video format/codec is not supported by your browser. Try MP4 (H.264) or WebM.');
+                }}
+                onPlay={() => setIsPlaying(true)}
+                onPause={() => setIsPlaying(false)}
+                className="h-full w-full object-contain bg-black"
+              />
+              {remoteMutedTapNeeded && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (videoRef.current) {
+                      videoRef.current.muted = false;
+                      videoRef.current.play().catch(() => {});
+                    }
+                    setRemoteMutedTapNeeded(false);
+                  }}
+                  className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5 rounded-full bg-rose-600/90 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur hover:bg-rose-500"
+                >
+                  <Volume2 className="h-3.5 w-3.5" />
+                  Tap to Unmute
+                </button>
+              )}
+            </>
           ) : (
             <div className="flex h-full w-full flex-col items-center justify-center p-4 text-center gap-3">
               <Upload className="h-8 w-8 text-rose-400" />
