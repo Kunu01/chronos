@@ -12,10 +12,12 @@ import {
   Minimize,
   Volume2,
   Heart,
+  ShieldCheck,
 } from 'lucide-react';
 
 import { useSocket } from '../../contexts/SocketContext';
 import { useDraggable } from '../../hooks/useDraggable';
+import { tactileSfx, triggerHaptic } from '../../utils/tactileSfx';
 
 const formatDuration = (seconds = 0) => {
   const mins = Math.floor(seconds / 60);
@@ -116,9 +118,11 @@ const FullScreenCallView = ({
   }, [localStream]);
 
   const sendReaction = (emoji) => {
+    tactileSfx.dockTick();
+    triggerHaptic(18);
     setFloatingEmoji(emoji);
     sendEmojiReaction(emoji);
-    setTimeout(() => setFloatingEmoji(null), 1300);
+    setTimeout(() => setFloatingEmoji(null), 1900);
   };
 
   const partnerName = partnerRole === 'HER' ? 'Her' : 'Him';
@@ -159,11 +163,11 @@ const FullScreenCallView = ({
 
       {/* Top Call Header */}
       <div className="relative z-10 w-full max-w-2xl flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 rounded-full border border-white/15 bg-black/50 px-3.5 py-1.5 backdrop-blur-md">
+        <div className="liquid-glass-pill flex items-center gap-2.5 rounded-full border border-white/15 bg-black/60 px-3.5 py-1.5 backdrop-blur-xl">
           <span
             className={`h-2.5 w-2.5 rounded-full ${
               callActive
-                ? 'bg-emerald-400 animate-pulse'
+                ? 'bg-emerald-400 shadow-[0_0_8px_#34d399] animate-pulse'
                 : partnerOnline
                 ? 'bg-emerald-400'
                 : 'bg-zinc-500'
@@ -173,6 +177,12 @@ const FullScreenCallView = ({
           <span className="text-xs text-zinc-300 font-mono">
             {callActive ? formatDuration(callSeconds) : iceStatus === 'connecting' ? '...' : 'Ready'}
           </span>
+          {callActive && (
+            <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-emerald-300">
+              <ShieldCheck className="h-2.5 w-2.5" />
+              P2P
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -243,7 +253,7 @@ const FullScreenCallView = ({
         )}
 
         {floatingEmoji && (
-          <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-6xl animate-bounce drop-shadow-2xl">
+          <div className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 text-6xl drop-shadow-2xl animate-float-reaction">
             {floatingEmoji}
           </div>
         )}
@@ -287,7 +297,7 @@ const FullScreenCallView = ({
           </div>
 
           {/* Primary Action Bar */}
-          <div className="flex items-center justify-center gap-3 sm:gap-4 rounded-full border border-white/15 bg-black/70 px-5 py-3 backdrop-blur-xl shadow-2xl">
+          <div className="liquid-glass-pill flex items-center justify-center gap-3 sm:gap-4 rounded-full border border-white/15 bg-black/75 px-5 py-3 backdrop-blur-2xl">
             <button
               type="button"
               onClick={toggleMic}

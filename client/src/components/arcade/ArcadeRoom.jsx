@@ -9,10 +9,14 @@ import {
   Bot,
   Users,
   Send,
+  LayoutGrid,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import { normalizeCanvasCoords, clamp } from '../../utils/coordinateMath';
 import { useSocket } from '../../contexts/SocketContext';
 import { useAuth } from '../../contexts/AuthContext';
+import { tactileSfx, triggerHaptic } from '../../utils/tactileSfx';
 import { arcadeSfx, setArcadeMuted } from './arcadeAudio';
 import {
   spawnSparks,
@@ -23,48 +27,145 @@ import {
 import ConnectFourGame from './ConnectFourGame';
 import MemoryMatchGame from './MemoryMatchGame';
 import ReflexDuelGame from './ReflexDuelGame';
+import TelepathyGame from './TelepathyGame';
+import TruthDareWheelGame from './TruthDareWheelGame';
+import DoodleGuessGame from './DoodleGuessGame';
+import WordChainGame from './WordChainGame';
+import InfinityTicTacToeGame from './InfinityTicTacToeGame';
+import BattleshipGame from './BattleshipGame';
+
+const CATEGORIES = [
+  { id: 'all', label: 'All (12)' },
+  { id: 'couple', label: '💞 Couple' },
+  { id: 'brain', label: '🧠 Brain & Word' },
+  { id: 'action', label: '⚡ Action' },
+];
 
 const GAMES = [
   {
+    id: 'telepathy-sync',
+    title: 'TELEPATHY SYNC',
+    shortTitle: 'Telepathy',
+    subtitle: 'Do We Think Alike? • Wavelength %',
+    category: 'couple',
+    tag: 'COUPLE',
+    isNew: true,
+    emoji: '💞',
+    kind: 'board',
+  },
+  {
+    id: 'doodle-guess',
+    title: 'DOODLE & GUESS',
+    shortTitle: 'Doodle',
+    subtitle: 'Live Sketch Canvas • Laugh Together',
+    category: 'couple',
+    tag: 'CREATIVE',
+    isNew: true,
+    emoji: '🎨',
+    kind: 'board',
+  },
+  {
+    id: 'truth-dare-wheel',
+    title: 'TRUTH & SPARK',
+    shortTitle: 'Truth/Spark',
+    subtitle: 'Spin Roulette • Cute Dares & Secrets',
+    category: 'couple',
+    tag: 'PARTY',
+    isNew: true,
+    emoji: '🎡',
+    kind: 'board',
+  },
+  {
+    id: 'infinity-ttt',
+    title: 'INFINITY X-O',
+    shortTitle: 'Infinity XO',
+    subtitle: '3-Piece Vanish • Zero Draws Possible',
+    category: 'brain',
+    tag: 'BLITZ',
+    isNew: true,
+    emoji: '♾️',
+    kind: 'board',
+  },
+  {
+    id: 'word-chain',
+    title: 'WORD CHAIN BOMB',
+    shortTitle: 'Word Bomb',
+    subtitle: '14s Fuse • Last-Letter Rapid Duel',
+    category: 'brain',
+    tag: 'WORD',
+    isNew: true,
+    emoji: '💣',
+    kind: 'board',
+  },
+  {
+    id: 'radar-fleet',
+    title: 'RADAR FLEET',
+    shortTitle: 'Battleship',
+    subtitle: '6×6 Naval Hunt • Bonus Shot on Hit',
+    category: 'brain',
+    tag: 'TACTICS',
+    isNew: true,
+    emoji: '🚢',
+    kind: 'board',
+  },
+  {
     id: 'air-hockey',
     title: 'NEON AIR HOCKEY',
+    shortTitle: 'Air Hockey',
     subtitle: 'First to 7 • Spin Strikes',
+    category: 'action',
     tag: 'ACTION',
+    emoji: '🏒',
     kind: 'canvas',
   },
   {
     id: 'connect-four',
     title: 'NEON CONNECT 4',
+    shortTitle: 'Connect 4',
     subtitle: 'Drop Discs • 4-in-a-Row',
+    category: 'brain',
     tag: 'STRATEGY',
+    emoji: '🔴',
     kind: 'board',
   },
   {
     id: 'memory-match',
     title: 'MEMORY FLIP',
+    shortTitle: 'Memory Flip',
     subtitle: '8 Neon Pairs • Brain Duel',
+    category: 'brain',
     tag: 'PUZZLE',
+    emoji: '🃏',
     kind: 'board',
   },
   {
     id: 'neon-reflex',
     title: 'NEON REFLEX',
-    subtitle: 'Quick-Draw • ms Speed',
+    shortTitle: 'Reflex',
+    subtitle: 'Quick-Draw • Millisecond Speed',
+    category: 'action',
     tag: 'SPEED',
+    emoji: '⚡',
     kind: 'board',
   },
   {
     id: 'sumo-bumper',
     title: 'SUMO RING',
-    subtitle: 'Shrinking Arena • Dash',
+    shortTitle: 'Sumo Ring',
+    subtitle: 'Shrinking Arena • Power Dash',
+    category: 'action',
     tag: 'BRAWL',
+    emoji: '💥',
     kind: 'canvas',
   },
   {
     id: 'sync-or-swim',
     title: 'SYNC OR SWIM',
+    shortTitle: 'Sync Swim',
     subtitle: 'Trench Dive • Co-Op',
-    tag: 'ARCADE',
+    category: 'action',
+    tag: 'CO-OP',
+    emoji: '🌊',
     kind: 'canvas',
   },
 ];
@@ -129,8 +230,10 @@ const ArcadeRoom = () => {
     clearPendingDuoLaunch,
   } = useSocket();
 
-  const [selectedGameId, setSelectedGameId] = useState('air-hockey');
-  const [playMode, setPlayMode] = useState('ai'); // 'ai' | 'duo'
+  const [selectedGameId, setSelectedGameId] = useState('telepathy-sync');
+  const [activeCategory, setActiveCategory] = useState('all');
+  const [showGameDrawer, setShowGameDrawer] = useState(false);
+  const [playMode, setPlayMode] = useState('duo'); // Default to couple 'duo' mode (with instant AI toggle!)
   const [muted, setMuted] = useState(false);
   const [bestSwim, setBestSwim] = useState(0);
   const [overlay, setOverlay] = useState(null);
@@ -468,6 +571,8 @@ const ArcadeRoom = () => {
 
   useEffect(() => {
     const onKeyDown = (e) => {
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (e.code === 'Space') {
         if (selectedGameId === 'sync-or-swim') {
           e.preventDefault();
@@ -482,15 +587,26 @@ const ArcadeRoom = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [selectedGameId, triggerSubBoost, triggerSumoDash]);
 
+  const visibleGames = GAMES.filter(
+    (g) => activeCategory === 'all' || g.category === activeCategory
+  );
+
   return (
-    <div className="relative h-full w-full max-w-2xl mx-auto overflow-hidden flex flex-col justify-between px-2 sm:px-3 vault-header-clearance vault-dock-clearance select-none touch-none">
+    <div className="relative h-full w-full max-w-2xl mx-auto overflow-hidden flex flex-col justify-between px-2 sm:px-3 vault-header-clearance vault-dock-clearance select-none">
       <div className="space-y-1 shrink-0">
-        {/* Top Control Strip: Compact Title + AI/DUO + Invite/Audio/Reset */}
+        {/* Top Control Strip: 12-Game Catalog Launcher + AI/DUO + Invite/Audio/Reset */}
         <div className="flex items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#00F0FF]">
-            <Gamepad2 className="h-4 w-4 shrink-0" />
-            <span className="hidden xs:inline">Arcade</span>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              tactileSfx.dockTick();
+              setShowGameDrawer((s) => !s);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/35 bg-rose-500/15 px-2.5 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-500/25 active:scale-95 transition"
+          >
+            <LayoutGrid className="h-3.5 w-3.5 text-rose-300 shrink-0" />
+            <span>12 Games</span>
+          </button>
 
           <div className="flex items-center gap-1 sm:gap-1.5">
             {/* VS AI vs DUO Toggle */}
@@ -498,6 +614,7 @@ const ArcadeRoom = () => {
               <button
                 type="button"
                 onClick={() => {
+                  tactileSfx.dockTick();
                   setPlayMode('ai');
                   startRoundOrReset(selectedGameId, false);
                 }}
@@ -508,22 +625,23 @@ const ArcadeRoom = () => {
                 }`}
               >
                 <Bot className="h-3 w-3" />
-                <span>AI</span>
+                <span>Solo AI</span>
               </button>
               <button
                 type="button"
                 onClick={() => {
+                  tactileSfx.dockTick();
                   setPlayMode('duo');
                   startRoundOrReset(selectedGameId, false);
                 }}
                 className={`flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold transition-colors ${
                   playMode === 'duo'
-                    ? 'bg-[#FF003C] text-white'
+                    ? 'bg-gradient-to-r from-[#FF7B54] to-[#E11D48] text-white'
                     : 'text-zinc-300 hover:text-white'
                 }`}
               >
                 <Users className="h-3 w-3" />
-                <span>Duo</span>
+                <span>Us Duo</span>
               </button>
             </div>
 
@@ -532,11 +650,11 @@ const ArcadeRoom = () => {
                 type="button"
                 onClick={handleSendInvite}
                 disabled={!connected}
-                className="inline-flex items-center gap-1 rounded-full bg-[#FF003C] hover:bg-[#ff2659] px-2.5 py-1 text-[10px] font-semibold text-white disabled:opacity-40"
-                title={`Invite ${partnerLabel}`}
+                className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#FF7B54] to-[#E11D48] hover:opacity-95 px-2.5 py-1 text-[10px] font-semibold text-white disabled:opacity-40 shadow"
+                title={`Invite ${partnerLabel} to ${activeGame.shortTitle || activeGame.title}`}
               >
                 <Send className="h-3 w-3" />
-                <span className="hidden sm:inline">Invite</span>
+                <span className="hidden sm:inline">Invite {partnerLabel}</span>
               </button>
             )}
 
@@ -564,7 +682,7 @@ const ArcadeRoom = () => {
           </div>
         </div>
 
-        {/* Sleek Single-Row 6-Game Pill Strip */}
+        {/* Sleek Scrollable 12-Game Pill Strip */}
         <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
           {GAMES.map((g) => {
             const active = selectedGameId === g.id;
@@ -573,16 +691,25 @@ const ArcadeRoom = () => {
                 key={g.id}
                 type="button"
                 onClick={() => {
+                  tactileSfx.dockTick();
+                  triggerHaptic(12);
                   setSelectedGameId(g.id);
+                  setShowGameDrawer(false);
                   startRoundOrReset(g.id, false);
                 }}
-                className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-semibold transition-all ${
+                className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-semibold transition-all ${
                   active
-                    ? 'border-[#00F0FF] bg-[#00F0FF]/20 text-white shadow-[0_0_10px_rgba(0,240,255,0.2)]'
+                    ? 'border-rose-400 bg-gradient-to-r from-[#FF7B54]/25 to-[#E11D48]/30 text-white shadow-[0_0_12px_rgba(225,29,72,0.3)]'
                     : 'border-white/10 bg-zinc-900/80 text-zinc-400 hover:text-white'
                 }`}
               >
-                {g.title.replace('NEON ', '')}
+                <span>{g.emoji}</span>
+                <span>{g.shortTitle || g.title.replace('NEON ', '')}</span>
+                {g.isNew && (
+                  <span className="ml-0.5 rounded-full bg-amber-400/20 px-1 text-[8px] font-bold text-amber-300">
+                    NEW
+                  </span>
+                )}
               </button>
             );
           })}
@@ -590,24 +717,109 @@ const ArcadeRoom = () => {
       </div>
 
       {/* Compact Live Score HUD */}
-      <div className="my-1 shrink-0 flex items-center justify-between gap-2 rounded-full border border-white/10 bg-zinc-950/90 px-3 py-1 text-[11px]">
+      <div className="liquid-glass-pill my-1 shrink-0 flex items-center justify-between gap-2 rounded-full border border-white/12 bg-zinc-950/90 px-3.5 py-1.5 text-[11px]">
         <span className="inline-flex items-center gap-1.5 text-[#00F0FF] font-semibold truncate">
           <Trophy className="h-3.5 w-3.5 shrink-0" />
           <span ref={scoreHudRef}>YOU: 0 // AI: 0</span>
         </span>
-        <span className="text-[10px] font-medium text-zinc-400 shrink-0">
-          {inviteStatus
-            ? inviteStatus
-            : playMode === 'duo'
-              ? peerCount >= 2
-                ? 'Duo Live'
-                : 'Waiting...'
-              : 'Solo AI'}
+        <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-zinc-300 shrink-0">
+          {playMode === 'duo' && peerCount >= 2 && (
+            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] animate-pulse" />
+          )}
+          <span>
+            {inviteStatus
+              ? inviteStatus
+              : playMode === 'duo'
+                ? peerCount >= 2
+                  ? 'Duo Synced'
+                  : 'Waiting for Partner...'
+                : 'Solo vs AI'}
+          </span>
         </span>
       </div>
 
       {/* Active Game Arena */}
-      <div className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden rounded-2xl border border-white/15 bg-[#070709] p-1 sm:p-2">
+      <div className="liquid-glass-pill relative flex-1 min-h-0 flex items-center justify-center overflow-hidden rounded-2xl border border-white/15 bg-[#070709] p-1 sm:p-2">
+        {/* Full 12-Game Visual Lounge Picker Overlay */}
+        {showGameDrawer && (
+          <div className="absolute inset-0 z-30 flex flex-col bg-[#090B12]/95 p-3 sm:p-4 backdrop-blur-xl">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="h-4 w-4 text-rose-400" />
+                <h3 className="text-xs sm:text-sm font-bold text-white">
+                  Couple Play Lounge (12 Games)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGameDrawer(false)}
+                className="rounded-full bg-white/10 p-1 text-zinc-300 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="my-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+              {CATEGORIES.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setActiveCategory(cat.id)}
+                  className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                    activeCategory === cat.id
+                      ? 'bg-gradient-to-r from-[#FF7B54] to-[#E11D48] text-white'
+                      : 'bg-white/5 text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid flex-1 grid-cols-1 sm:grid-cols-2 gap-2 overflow-y-auto pr-1 no-scrollbar">
+              {visibleGames.map((g) => {
+                const isCurrent = g.id === selectedGameId;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => {
+                      tactileSfx.dockTick();
+                      setSelectedGameId(g.id);
+                      setShowGameDrawer(false);
+                      startRoundOrReset(g.id, false);
+                    }}
+                    className={`flex items-start gap-2.5 rounded-2xl border p-3 text-left transition-all active:scale-98 ${
+                      isCurrent
+                        ? 'border-rose-400 bg-rose-500/15'
+                        : 'border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-lg">
+                      {g.emoji}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-bold text-white truncate">
+                          {g.title.replace('NEON ', '')}
+                        </span>
+                        {g.isNew && (
+                          <span className="rounded-full bg-amber-400/20 px-1.5 py-0.5 font-mono text-[8px] font-bold text-amber-300">
+                            NEW
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-zinc-400 truncate">
+                        {g.subtitle}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {isCanvasGame ? (
           <div ref={containerRef} className="relative h-full w-full max-w-[440px]">
             <canvas
@@ -653,6 +865,60 @@ const ArcadeRoom = () => {
               </div>
             )}
           </div>
+        ) : selectedGameId === 'telepathy-sync' ? (
+          <TelepathyGame
+            playMode={playMode}
+            role={role}
+            socket={socket}
+            peerCount={peerCount}
+            resetNonce={boardResetNonce}
+            onHudUpdate={setHudText}
+          />
+        ) : selectedGameId === 'doodle-guess' ? (
+          <DoodleGuessGame
+            playMode={playMode}
+            role={role}
+            socket={socket}
+            peerCount={peerCount}
+            resetNonce={boardResetNonce}
+            onHudUpdate={setHudText}
+          />
+        ) : selectedGameId === 'truth-dare-wheel' ? (
+          <TruthDareWheelGame
+            playMode={playMode}
+            role={role}
+            socket={socket}
+            peerCount={peerCount}
+            resetNonce={boardResetNonce}
+            onHudUpdate={setHudText}
+          />
+        ) : selectedGameId === 'infinity-ttt' ? (
+          <InfinityTicTacToeGame
+            playMode={playMode}
+            role={role}
+            socket={socket}
+            peerCount={peerCount}
+            resetNonce={boardResetNonce}
+            onHudUpdate={setHudText}
+          />
+        ) : selectedGameId === 'word-chain' ? (
+          <WordChainGame
+            playMode={playMode}
+            role={role}
+            socket={socket}
+            peerCount={peerCount}
+            resetNonce={boardResetNonce}
+            onHudUpdate={setHudText}
+          />
+        ) : selectedGameId === 'radar-fleet' ? (
+          <BattleshipGame
+            playMode={playMode}
+            role={role}
+            socket={socket}
+            peerCount={peerCount}
+            resetNonce={boardResetNonce}
+            onHudUpdate={setHudText}
+          />
         ) : selectedGameId === 'connect-four' ? (
           <ConnectFourGame
             playMode={playMode}

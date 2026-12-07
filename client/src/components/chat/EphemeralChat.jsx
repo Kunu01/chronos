@@ -9,10 +9,20 @@ import {
   CheckCheck,
   Clock,
   Lock,
+  Smile,
+  Sparkles,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
 import { apiRequest } from '../../utils/apiClient';
+import { tactileSfx, triggerHaptic } from '../../utils/tactileSfx';
+
+const QUICK_EMOJIS = ['❤️', '😘', '🥰', '✨', '🔥', '😂'];
+const STARTER_PROMPTS = [
+  'Thinking of you right now ❤️',
+  'Come watch something with me 🍿',
+  'Ride the memory train with me 🚂',
+];
 
 const formatTime = (dateValue) => {
   if (!dateValue) return '';
@@ -31,6 +41,7 @@ const EphemeralChat = ({ partnerRole = 'HER' }) => {
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [playingAudioId, setPlayingAudioId] = useState(null);
+  const [showEmojiStrip, setShowEmojiStrip] = useState(false);
 
   const listEndRef = useRef(null);
   const mediaRecorderRef = useRef(null);
@@ -150,6 +161,8 @@ const EphemeralChat = ({ partnerRole = 'HER' }) => {
     const content = textInput.trim();
     if (!content) return;
 
+    tactileSfx.dockTick();
+    triggerHaptic(14);
     const clientTempId = `tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const optimistic = {
       _id: clientTempId,
@@ -304,11 +317,38 @@ const EphemeralChat = ({ partnerRole = 'HER' }) => {
       {/* WhatsApp Message Stream */}
       <div className="wa-chat-bg no-scrollbar flex-1 overflow-y-auto px-3 sm:px-6 py-3 space-y-2">
         <div className="flex justify-center my-1">
-          <span className="inline-flex items-center gap-1 rounded-lg bg-[#182229]/90 px-2.5 py-1 text-[10px] font-medium text-zinc-300 shadow">
+          <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-[#182229]/95 px-3 py-1 text-[10px] font-medium text-zinc-300 shadow">
             <Lock className="h-2.5 w-2.5 text-emerald-400" />
-            Today • Auto-clears in 24h
+            Private Sanctuary • Auto-clears in 24h
           </span>
         </div>
+
+        {messages.length === 0 && (
+          <div className="mx-auto my-8 flex max-w-sm flex-col items-center rounded-2xl border border-white/10 bg-[#182229]/80 p-5 text-center backdrop-blur-md">
+            <Sparkles className="mb-2 h-6 w-6 text-emerald-400" />
+            <p className="text-xs font-semibold text-zinc-100">
+              Quiet in the sanctuary
+            </p>
+            <p className="mt-1 text-[11px] text-zinc-400">
+              Tap a note below or record a voice message for {partnerName}.
+            </p>
+            <div className="mt-3.5 flex flex-wrap justify-center gap-1.5">
+              {STARTER_PROMPTS.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  onClick={() => {
+                    tactileSfx.dockTick();
+                    setTextInput(prompt);
+                  }}
+                  className="rounded-full border border-emerald-400/25 bg-emerald-500/10 px-3 py-1 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/20 transition-colors"
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {messages.map((msg) => {
           const isMe = msg.senderRole === role;
@@ -327,11 +367,12 @@ const EphemeralChat = ({ partnerRole = 'HER' }) => {
                 }`}
               >
                 {isVoice ? (
-                  <div className="flex items-center gap-2.5 py-1 pr-2 min-w-[160px]">
+                  <div className="flex items-center gap-2.5 py-1 pr-2 min-w-[175px]">
                     <button
                       type="button"
                       onClick={() => togglePlayVoice(msg)}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/15 hover:bg-white/25 transition-colors"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/15 hover:bg-white/25 transition-colors active:scale-95"
+                      aria-label={playingAudioId === msg._id ? 'Pause voice note' : 'Play voice note'}
                     >
                       {playingAudioId === msg._id ? (
                         <Pause className="h-4 w-4 text-white" />
@@ -339,12 +380,21 @@ const EphemeralChat = ({ partnerRole = 'HER' }) => {
                         <Play className="h-4 w-4 text-white ml-0.5" />
                       )}
                     </button>
-                    <div className="flex-1 h-1.5 rounded-full bg-white/25 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full bg-emerald-300 transition-all ${
-                          playingAudioId === msg._id ? 'w-3/4 animate-pulse' : 'w-1/3'
-                        }`}
-                      />
+                    <div className="flex flex-1 items-center gap-[3px] h-6">
+                      {[45, 78, 55, 95, 62, 85, 42, 72, 90, 50, 68, 40].map((pct, barIdx) => (
+                        <span
+                          key={barIdx}
+                          style={{
+                            height: `${pct}%`,
+                            animationDelay: `${barIdx * 65}ms`,
+                          }}
+                          className={`w-[3px] flex-1 rounded-full transition-colors ${
+                            playingAudioId === msg._id
+                              ? 'bg-emerald-300 animate-pulse'
+                              : 'bg-white/40'
+                          }`}
+                        />
+                      ))}
                     </div>
                   </div>
                 ) : (
@@ -372,15 +422,54 @@ const EphemeralChat = ({ partnerRole = 'HER' }) => {
           );
         })}
 
+        {(partnerTyping || partnerStatus === 'typing') && (
+          <div className="flex justify-start">
+            <div className="inline-flex items-center gap-1.5 rounded-2xl rounded-tl-sm bg-[#202C33] px-3.5 py-2.5 shadow-sm">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '0ms' }} />
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '150ms' }} />
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-bounce" style={{ animationDelay: '300ms' }} />
+            </div>
+          </div>
+        )}
+
         <div ref={listEndRef} />
       </div>
+
+      {/* Quick Emoji Drawer */}
+      {showEmojiStrip && (
+        <div className="shrink-0 flex items-center justify-center gap-2 border-t border-white/5 bg-[#182229] px-3 py-1.5">
+          {QUICK_EMOJIS.map((em) => (
+            <button
+              key={em}
+              type="button"
+              onClick={() => {
+                tactileSfx.keyTap(2);
+                setTextInput((prev) => `${prev}${em}`);
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/5 text-base hover:bg-white/15 active:scale-90 transition"
+            >
+              {em}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* WhatsApp Pill Composer */}
       <form
         onSubmit={handleSendText}
         className="shrink-0 flex items-center gap-2 border-t border-white/5 bg-[#1F2C34] px-2.5 sm:px-6 py-2"
       >
-        <div className="flex flex-1 items-center gap-2 rounded-full bg-[#2A3942] px-4 py-2 shadow-inner">
+        <div className="flex flex-1 items-center gap-2 rounded-full bg-[#2A3942] px-3.5 py-2 shadow-inner">
+          <button
+            type="button"
+            onClick={() => setShowEmojiStrip((s) => !s)}
+            aria-label="Toggle quick emojis"
+            className={`shrink-0 transition-colors ${
+              showEmojiStrip ? 'text-emerald-400' : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <Smile className="h-4 w-4" />
+          </button>
           {recording ? (
             <div className="flex flex-1 items-center gap-2 text-xs text-rose-300">
               <span className="h-2.5 w-2.5 rounded-full bg-rose-500 animate-ping" />

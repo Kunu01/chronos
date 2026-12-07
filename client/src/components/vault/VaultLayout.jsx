@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Gamepad2, X, MessageCircle, Phone, PhoneOff, Video } from 'lucide-react';
+import { Gamepad2, X, MessageCircle, Phone, PhoneOff, Video, Heart } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useWebRTC } from '../../hooks/useWebRTC';
 import { useAlibi } from '../../hooks/useAlibi';
+import { tactileSfx, triggerHaptic } from '../../utils/tactileSfx';
+import { runViewTransition } from '../../utils/viewTransitions';
 import DynamicIsland from './DynamicIsland';
 import FloatingGlassDock from './FloatingGlassDock';
 import FloatingCallPiP from '../webrtc/FloatingCallPiP';
@@ -49,7 +51,9 @@ const VaultLayout = () => {
   useEffect(() => {
     if (!ripplePulse) return undefined;
     setShowPulseOverlay(true);
-    const t = setTimeout(() => setShowPulseOverlay(false), 1800);
+    tactileSfx.heartbeat();
+    triggerHaptic([50, 90, 65]);
+    const t = setTimeout(() => setShowPulseOverlay(false), 1650);
     return () => clearTimeout(t);
   }, [ripplePulse]);
 
@@ -87,7 +91,9 @@ const VaultLayout = () => {
       if (nextTab !== 'call') {
         lastNonCallTabRef.current = nextTab;
       }
-      setActiveTab(nextTab);
+      runViewTransition(() => {
+        setActiveTab(nextTab);
+      });
       updateSavepointState({ activeTab: nextTab });
     },
     [updateSavepointState]
@@ -107,27 +113,41 @@ const VaultLayout = () => {
 
   return (
     <div className="fixed inset-0 h-full w-full overflow-hidden bg-[#0A0C10] text-zinc-100 select-none">
+      {/* Subtle 4% Analog Film Grain Overlay */}
+      <div className="vault-noise-overlay" aria-hidden="true" />
+
       <DynamicIsland
         partnerRole={partnerRole}
         onTriggerPanic={triggerManualPanic}
+        callActive={webrtc.callActive}
       />
 
-      {/* Incoming Thinking-Of-You Pulse Overlay */}
+      {/* Incoming Thinking-Of-You Concentric Heartbeat Water-Ripple Aura */}
       {showPulseOverlay && (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center">
-          <div className="animate-bounce text-6xl drop-shadow-[0_0_24px_rgba(244,63,94,0.85)]">
-            ❤️
+          <div className="relative flex items-center justify-center">
+            <span className="absolute h-32 w-32 rounded-full border-2 border-rose-400/70 bg-rose-500/10 animate-chronos-ripple" />
+            <span
+              style={{ animationDelay: '180ms' }}
+              className="absolute h-24 w-24 rounded-full border border-amber-300/60 animate-chronos-ripple"
+            />
+            <div className="relative flex flex-col items-center gap-2 rounded-3xl border border-rose-400/35 bg-black/75 px-5 py-3.5 shadow-[0_0_40px_rgba(225,29,72,0.55)] backdrop-blur-xl">
+              <Heart className="h-9 w-9 fill-rose-500 text-rose-400 drop-shadow-[0_0_16px_rgba(244,63,94,0.9)] animate-pulse" />
+              <span className="font-serif text-xs italic tracking-wide text-rose-100">
+                {partnerRole === 'HER' ? 'Her' : 'Him'} is thinking of you
+              </span>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Floating Emoji Reactions */}
+      {/* Buoyant Floating Emoji Reactions */}
       <div className="pointer-events-none fixed inset-0 z-40 overflow-hidden">
         {floatingEmojis.map((item) => (
           <div
             key={item.id}
             style={{ left: `calc(50% + ${item.xOffset}px)` }}
-            className="absolute bottom-24 text-3xl animate-bounce"
+            className="absolute bottom-20 text-3xl drop-shadow-[0_4px_12px_rgba(0,0,0,0.45)] animate-float-reaction"
           >
             {item.emoji}
           </div>

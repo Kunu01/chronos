@@ -12,9 +12,14 @@ import {
   Maximize2,
   Minimize2,
   Smartphone,
+  Moon,
+  Sun,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
+import { tactileSfx, triggerHaptic } from '../../utils/tactileSfx';
+
+const CINEMA_REACTS = ['❤️', '😂', '😮', '🔥', '🍿'];
 
 const formatDuration = (sec) => {
   if (!Number.isFinite(sec) || sec < 0) return '0:00';
@@ -76,7 +81,7 @@ const loadYouTubeIframeAPI = () => {
 
 const CoWatchCinema = ({ webrtc }) => {
   const { role } = useAuth();
-  const { socket } = useSocket();
+  const { socket, sendEmojiReaction } = useSocket();
   const { remoteCastStream, cinemaFallbackTriggered, attachLocalMovieStream } =
     webrtc;
 
@@ -95,6 +100,7 @@ const CoWatchCinema = ({ webrtc }) => {
   const [isVerticalVideo, setIsVerticalVideo] = useState(false);
   const [videoRotated, setVideoRotated] = useState(false);
   const [fillScreen, setFillScreen] = useState(false);
+  const [lightsDimmed, setLightsDimmed] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -487,23 +493,46 @@ const CoWatchCinema = ({ webrtc }) => {
   };
 
   return (
-    <div className="relative h-full w-full overflow-hidden flex flex-col justify-between bg-[#080A0E] vault-header-clearance vault-dock-clearance px-2.5 sm:px-6 select-none">
+    <div
+      className={`relative h-full w-full overflow-hidden flex flex-col justify-between transition-colors duration-500 vault-header-clearance vault-dock-clearance px-2.5 sm:px-6 select-none ${
+        lightsDimmed ? 'bg-[#020204]' : 'bg-[#080A0E]'
+      }`}
+    >
       {/* Compact Header & Mode Switch */}
       <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2 pb-1.5 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <Film className="h-4 w-4 text-rose-400 shrink-0" />
           <h2 className="text-xs sm:text-sm font-semibold text-white truncate">
-            {localFileName && mode === 'LOCAL_CAST' ? localFileName : 'Co-Watch'}
+            {localFileName && mode === 'LOCAL_CAST' ? localFileName : 'Co-Watch Theater'}
           </h2>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => setMode('LOCAL_CAST')}
+            onClick={() => {
+              tactileSfx.dockTick();
+              setLightsDimmed((d) => !d);
+            }}
+            title={lightsDimmed ? 'Restore room lights' : 'Dim theater lights'}
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              lightsDimmed
+                ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10'
+            }`}
+          >
+            {lightsDimmed ? <Sun className="h-3 w-3" /> : <Moon className="h-3 w-3" />}
+            <span className="hidden xs:inline">{lightsDimmed ? 'Lights' : 'Dim'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              tactileSfx.dockTick();
+              setMode('LOCAL_CAST');
+            }}
             className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
               mode === 'LOCAL_CAST'
-                ? 'bg-rose-600 text-white'
+                ? 'bg-gradient-to-r from-[#FF7B54] to-[#E11D48] text-white shadow'
                 : 'bg-white/10 text-zinc-300 hover:bg-white/15'
             }`}
           >
@@ -511,10 +540,13 @@ const CoWatchCinema = ({ webrtc }) => {
           </button>
           <button
             type="button"
-            onClick={() => setMode('YOUTUBE_SYNC')}
+            onClick={() => {
+              tactileSfx.dockTick();
+              setMode('YOUTUBE_SYNC');
+            }}
             className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
               mode === 'YOUTUBE_SYNC'
-                ? 'bg-rose-600 text-white'
+                ? 'bg-gradient-to-r from-[#FF7B54] to-[#E11D48] text-white shadow'
                 : 'bg-white/10 text-zinc-300 hover:bg-white/15'
             }`}
           >
@@ -524,9 +556,19 @@ const CoWatchCinema = ({ webrtc }) => {
       </div>
 
       {/* Main Theater Viewport */}
-      <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center gap-2 min-h-0">
+      <div className="relative mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center gap-2 min-h-0">
+        {/* Subtle Ambilight Cinema Glow Behind Screen */}
         <div
-          className={`relative mx-auto overflow-hidden rounded-2xl border border-white/15 bg-black shadow-2xl shrink-0 flex items-center justify-center transition-all duration-300 ${
+          aria-hidden="true"
+          className={`pointer-events-none absolute left-1/2 top-1/2 -z-0 h-[55%] w-[82%] -translate-x-1/2 -translate-y-1/2 rounded-full blur-3xl transition-opacity duration-700 ${
+            isPlaying
+              ? 'bg-gradient-to-r from-rose-500/20 via-amber-500/15 to-cyan-500/20 opacity-100'
+              : 'bg-rose-500/10 opacity-40'
+          }`}
+        />
+
+        <div
+          className={`relative z-10 mx-auto overflow-hidden rounded-2xl border border-white/15 bg-black shadow-[0_24px_65px_rgba(0,0,0,0.85)] shrink-0 flex items-center justify-center transition-all duration-300 ${
             mode === 'LOCAL_CAST' && (localFileUrl || remoteCastStream)
               ? videoRotated
                 ? 'h-[52vh] sm:h-[58vh] w-full'
@@ -725,6 +767,24 @@ const CoWatchCinema = ({ webrtc }) => {
             <span className="text-[11px] font-mono text-zinc-400">
               {formatDuration(duration)}
             </span>
+          </div>
+
+          {/* Live Theater Reaction Pills */}
+          <div className="hidden sm:flex items-center gap-1 pl-1 border-l border-white/10">
+            {CINEMA_REACTS.map((em) => (
+              <button
+                key={em}
+                type="button"
+                onClick={() => {
+                  triggerHaptic(15);
+                  sendEmojiReaction?.(em);
+                }}
+                title={`Send ${em} reaction`}
+                className="flex h-7 w-7 items-center justify-center rounded-full bg-white/5 text-sm hover:bg-white/15 active:scale-90 transition"
+              >
+                {em}
+              </button>
+            ))}
           </div>
         </div>
 

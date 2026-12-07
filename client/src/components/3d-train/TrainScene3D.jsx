@@ -2615,6 +2615,77 @@ const RealisticWorldBiomes = ({ curve, envTex, cityWindowTex, roadTex, isDark })
   );
 };
 
+/**
+ * Drifting Golden Fireflies & Atmospheric Dust Motes following the train camera corridor
+ */
+const AtmosphericFireflies = ({ trainWorldPosRef }) => {
+  const pointsRef = useRef(null);
+  const count = 90;
+
+  const { positions, phases, glowTex } = useMemo(() => {
+    const pos = new Float32Array(count * 3);
+    const ph = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = (hash2D(i, 1.7) - 0.5) * 34;
+      pos[i * 3 + 1] = 0.4 + hash2D(i, 3.9) * 6.5;
+      pos[i * 3 + 2] = (hash2D(i, 8.1) - 0.5) * 44;
+      ph[i] = hash2D(i, 5.3) * Math.PI * 2;
+    }
+
+    const c = document.createElement('canvas');
+    c.width = 32;
+    c.height = 32;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(16, 16, 1, 16, 16, 15);
+    g.addColorStop(0, 'rgba(255, 248, 196, 1)');
+    g.addColorStop(0.4, 'rgba(253, 224, 71, 0.65)');
+    g.addColorStop(1, 'rgba(251, 113, 133, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 32, 32);
+    const tex = new THREE.CanvasTexture(c);
+
+    return { positions: pos, phases: ph, glowTex: tex };
+  }, []);
+
+  useFrame((state) => {
+    if (!pointsRef.current || !trainWorldPosRef.current) return;
+    const t = state.clock.elapsedTime;
+    pointsRef.current.position.set(
+      trainWorldPosRef.current.x,
+      trainWorldPosRef.current.y,
+      trainWorldPosRef.current.z
+    );
+    const attr = pointsRef.current.geometry.attributes.position;
+    for (let i = 0; i < count; i++) {
+      const basePhase = phases[i];
+      attr.array[i * 3 + 1] =
+        0.5 + ((basePhase * 0.9 + Math.sin(t * 0.8 + basePhase) * 0.6 + 3.2) % 6.2);
+    }
+    attr.needsUpdate = true;
+  });
+
+  return (
+    <points ref={pointsRef}>
+      <bufferGeometry>
+        <bufferAttribute
+          attach="attributes-position"
+          count={count}
+          array={positions}
+          itemSize={3}
+        />
+      </bufferGeometry>
+      <pointsMaterial
+        map={glowTex}
+        size={0.28}
+        transparent
+        opacity={0.78}
+        depthWrite={false}
+        blending={THREE.AdditiveBlending}
+      />
+    </points>
+  );
+};
+
 const TrainScene3D = ({
   stations = [],
   trackBoards = [],
@@ -2626,6 +2697,9 @@ const TrainScene3D = ({
   onOpenPolaroid,
   amoledMode = false,
   proximityGainRef,
+  railwayAudioRef,
+  telemetryDomRef,
+  onStationArrive,
 }) => {
   const { camera, size, scene, gl } = useThree();
   const maxAniso = gl?.capabilities?.getMaxAnisotropy?.() || 8;
@@ -2648,6 +2722,11 @@ const TrainScene3D = ({
   const bgColorRef = useRef(null);
   const dirLightRef = useRef(null);
   const ambLightRef = useRef(null);
+  const cabBeamLightRef = useRef(null);
+  const pantographSparkLightRef = useRef(null);
+  const trainWorldPosRef = useRef(new THREE.Vector3(0, 0.7, 0));
+  const smoothSpeedRef = useRef(0);
+  const lastTelemetryUpdateRef = useRef(0);
   const lookAtVecRef = useRef(new THREE.Vector3(0, 1, 0));
   const lastReportedIdxRef = useRef(-1);
   const lastReportedModeRef = useRef('FPP');
@@ -2953,8 +3032,39 @@ const TrainScene3D = ({
 
     const up = new THREE.Vector3(0, 1, 0);
     const speedNorm = Math.min(1, Math.abs(nextT - prevT) / Math.max(dt * 0.04, 0.0001));
+    smoothSpeedRef.current += (speedNorm - smoothSpeedRef.current) * Math.min(1, dt * 8);
     const swayRoll = Math.sin(state.clock.elapsedTime * 7.5) * 0.006 * speedNorm;
     const swayBounce = Math.sin(state.clock.elapsedTime * 15.0) * 0.004 * speedNorm;
+
+    if (railwayAudioRef?.current) {
+      railwayAudioRef.current.update(smoothSpeedRef.current, dt);
+    }
+
+    // Dynamic headlight ground illumination & occasional overhead catenary arc flash
+    if (cabBeamLightRef.current) {
+      cabBeamLightRef.current.intensity = 1.6 + (wEve * 2.2 + wNight * 4.2 + rainMood * 1.4);
+    }
+    if (pantographSparkLightRef.current) {
+      const sparkNoise = Math.sin(state.clock.elapsedTime * 43.0) * Math.cos(state.clock.elapsedTime * 19.7);
+      pantographSparkLightRef.current.intensity =
+        smoothSpeedRef.current > 0.28 && sparkNoise > 0.93 ? 3.2 : 0;
+    }
+
+    if (telemetryDomRef?.current && state.clock.elapsedTime - lastTelemetryUpdateRef.current > 0.12) {
+      lastTelemetryUpdateRef.current = state.clock.elapsedTime;
+      const kmh = Math.round(smoothSpeedRef.current * 112);
+      const phaseLabel =
+        wNight > 0.5
+          ? 'Starlit Night'
+          : wEve > 0.45
+          ? 'Crimson Sunset'
+          : rainMood > 0.45
+          ? 'Monsoon Mist'
+          : wAft > 0.45
+          ? 'Sunlit Valley'
+          : 'Golden Dawn';
+      telemetryDomRef.current.textContent = `${phaseLabel} · ${kmh} km/h`;
+    }
 
     // Position each articulated coach independently along the curved track!
     const alignPartToTrack = (refObj, offsetMeters) => {
@@ -2988,6 +3098,7 @@ const TrainScene3D = ({
     });
 
     const trainPos = curve.getPointAt(clampVal(nextT, 0.002, 0.998));
+    trainWorldPosRef.current.copy(trainPos);
     const tangent = curve.getTangentAt(clampVal(nextT, 0.002, 0.998)).normalize();
     const rightVec = new THREE.Vector3().crossVectors(tangent, up).normalize();
 
@@ -3006,8 +3117,12 @@ const TrainScene3D = ({
     }
 
     if (nearestIdx !== lastReportedIdxRef.current) {
+      const hadPrev = lastReportedIdxRef.current !== -1;
       lastReportedIdxRef.current = nearestIdx;
       setActiveStationIdx(nearestIdx);
+      if (hadPrev) {
+        onStationArrive?.(nearestIdx);
+      }
     }
 
     if (proximityGainRef?.current) {
@@ -3189,8 +3304,27 @@ const TrainScene3D = ({
         isDark={amoledMode}
       />
 
+      <AtmosphericFireflies trainWorldPosRef={trainWorldPosRef} />
+
       {/* 3-Coach Articulated Bending Luxury Train */}
       <group ref={car1Ref}>
+        {/* Forward-projecting locomotive track illumination + overhead pantograph arc flash */}
+        <pointLight
+          ref={cabBeamLightRef}
+          position={[0, 1.05, 5.2]}
+          color="#FFF3C4"
+          intensity={2.4}
+          distance={26}
+          decay={1.6}
+        />
+        <pointLight
+          ref={pantographSparkLightRef}
+          position={[0, 1.85, -0.15]}
+          color="#7DD3FC"
+          intensity={0}
+          distance={6}
+          decay={2}
+        />
         <group rotation={[0, Math.PI, 0]}>
           <LeadLocomotiveCar isDark={amoledMode} wheelsRef={wheels1Ref} envTex={assets.envTex} />
         </group>

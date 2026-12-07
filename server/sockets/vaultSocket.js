@@ -234,7 +234,7 @@ export const setupVaultSockets = (io) => {
 
     // 6. IG-Live Floating Physics Emoji Reactions
     socket.on('interaction:emoji', ({ emoji } = {}) => {
-      const allowed = ['❤️', '🔥', '🥹', '✨', '⚡', '🍿'];
+      const allowed = ['❤️', '🔥', '🥹', '✨', '⚡', '🍿', '😂', '😮', '😘', '🥰'];
       const safeEmoji = allowed.includes(emoji) ? emoji : '❤️';
       io.to(VAULT_ROOM).emit('interaction:emoji', {
         emoji: safeEmoji,

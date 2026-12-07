@@ -177,9 +177,31 @@ export const MusicProvider = ({ children }) => {
   }, [playlist.length]);
 
   const playPrev = useCallback(() => {
-    if (playlist.length <= 1) return;
+    if (playlist.length <= 1) {
+      if (audioRef.current) {
+        audioRef.current.currentTime = 0;
+        audioRef.current.play().catch(() => {});
+      }
+      return;
+    }
     setCurrentTrackIndex((prev) => (prev - 1 + playlist.length) % playlist.length);
   }, [playlist.length]);
+
+  const selectTrack = useCallback(
+    (idx) => {
+      if (idx < 0 || idx >= playlist.length) return;
+      userInteractedRef.current = true;
+      if (idx === currentTrackIndex && audioRef.current) {
+        if (audioRef.current.paused) {
+          audioRef.current.play().then(() => setIsPlaying(true)).catch(() => {});
+        }
+        return;
+      }
+      setIsPlaying(true);
+      setCurrentTrackIndex(idx);
+    },
+    [playlist.length, currentTrackIndex]
+  );
 
   const toggleMute = useCallback(() => {
     if (!audioRef.current) return;
@@ -207,6 +229,7 @@ export const MusicProvider = ({ children }) => {
         togglePlay,
         playNext,
         playPrev,
+        selectTrack,
         toggleMute,
         setVolume,
         loadPlaylist,
@@ -229,6 +252,7 @@ export const useMusic = () => {
       togglePlay: () => {},
       playNext: () => {},
       playPrev: () => {},
+      selectTrack: () => {},
       toggleMute: () => {},
       setVolume: () => {},
       loadPlaylist: () => {},

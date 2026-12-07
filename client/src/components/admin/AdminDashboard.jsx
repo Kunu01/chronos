@@ -92,6 +92,7 @@ const AdminDashboard = ({ onExit, initialAuthenticated = false }) => {
   const [mediaFile, setMediaFile] = useState(null);
   const [mediaLocalPreview, setMediaLocalPreview] = useState(null);
   const [mediaUrlInput, setMediaUrlInput] = useState('');
+  const [previewIsPortrait, setPreviewIsPortrait] = useState(false);
   const [isDeploying, setIsDeploying] = useState(false);
 
   // Add Extra Photo to Existing Station Modal
@@ -142,12 +143,17 @@ const AdminDashboard = ({ onExit, initialAuthenticated = false }) => {
 
   // Previews for selected files
   useEffect(() => {
-    if (mediaFile instanceof File) {
-      const url = URL.createObjectURL(mediaFile);
-      setMediaLocalPreview(url);
-      return () => URL.revokeObjectURL(url);
+    if (mediaFile && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      try {
+        const url = URL.createObjectURL(mediaFile);
+        setMediaLocalPreview(url);
+        return () => URL.revokeObjectURL(url);
+      } catch {
+        setMediaLocalPreview(null);
+      }
     }
     setMediaLocalPreview(null);
+    setPreviewIsPortrait(false);
   }, [mediaFile]);
 
   useEffect(() => {
@@ -998,16 +1004,23 @@ const AdminDashboard = ({ onExit, initialAuthenticated = false }) => {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition ${
+                className={`relative flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition ${
                   active
-                    ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/40'
-                    : 'text-neutral-400 hover:bg-white/5 hover:text-white border border-transparent'
+                    ? 'text-cyan-200'
+                    : 'text-neutral-400 hover:bg-white/5 hover:text-white'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{tab.label}</span>
+                {active && (
+                  <motion.span
+                    layoutId="adminTabActivePill"
+                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    className="absolute inset-0 -z-0 rounded-xl border border-cyan-500/40 bg-cyan-500/15"
+                  />
+                )}
+                <Icon className="relative z-10 h-3.5 w-3.5" />
+                <span className="relative z-10">{tab.label}</span>
                 {typeof tab.count === 'number' && (
-                  <span className="ml-0.5 rounded-full bg-white/10 px-1.5 py-0.5 text-[10px]">
+                  <span className="relative z-10 ml-0.5 rounded-full bg-white/10 px-1.5 py-0.5 text-[10px]">
                     {tab.count}
                   </span>
                 )}
@@ -1335,35 +1348,87 @@ const AdminDashboard = ({ onExit, initialAuthenticated = false }) => {
                 </form>
               </div>
 
-              {/* Clean Live Station Board Preview */}
-              <div className="rounded-2xl border border-white/10 bg-neutral-900/70 p-5 sm:p-6 lg:col-span-5 flex flex-col justify-center">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400 mb-3">
-                  3D Station Board Preview
-                </p>
-                <div className="rounded-2xl border-2 border-amber-500/40 bg-[#120710] p-4 shadow-2xl">
-                  <div className="flex items-center gap-4">
-                    <div className="h-28 w-28 shrink-0 overflow-hidden rounded-xl border border-amber-400/50 bg-neutral-950 flex items-center justify-center">
-                      {previewUrl ? (
-                        <img src={previewUrl} alt="Preview" className="h-full w-full object-cover" />
-                      ) : (
-                        <ImageIcon className="h-7 w-7 text-neutral-700" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1 text-center">
-                      <p className="text-[10px] font-mono uppercase tracking-widest text-rose-300">
-                        STATION 0{stations.length + 1} • {milestoneDate}
-                      </p>
-                      <h3 className="mt-1 text-base font-bold text-white truncate">
-                        {stationTitle || 'Station Title'}
-                      </h3>
-                      <p className="mt-1 text-xs text-amber-300 line-clamp-2">
-                        {caption || 'Your caption appears here'}
-                      </p>
+              {/* Adaptive Live 3D Station Board + Secret Postcard Preview */}
+              <div className="rounded-2xl border border-white/10 bg-neutral-900/70 p-5 sm:p-6 lg:col-span-5 flex flex-col justify-between gap-4">
+                <div>
+                  <div className="flex items-center justify-between mb-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+                      3D Station Board Preview
+                    </p>
+                    {previewUrl && (
+                      <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[10px] text-amber-300">
+                        {previewIsPortrait ? 'Vertical Board' : 'Horizontal Board'}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="rounded-2xl border-2 border-amber-500/45 bg-gradient-to-br from-[#190915] via-[#120710] to-[#0B050B] p-4 shadow-[0_20px_50px_rgba(0,0,0,0.65)]">
+                    <div
+                      className={`flex gap-4 ${
+                        previewUrl && previewIsPortrait
+                          ? 'flex-col items-center text-center'
+                          : 'items-center'
+                      }`}
+                    >
+                      <div
+                        className={`shrink-0 overflow-hidden rounded-xl border border-amber-400/50 bg-neutral-950 flex items-center justify-center shadow-inner transition-all ${
+                          previewUrl && previewIsPortrait
+                            ? 'w-40 aspect-[3/4]'
+                            : 'h-28 w-28'
+                        }`}
+                      >
+                        {previewUrl ? (
+                          <img
+                            src={previewUrl}
+                            alt="Station board preview"
+                            onLoad={(e) => {
+                              const { naturalWidth, naturalHeight } = e.currentTarget;
+                              if (naturalWidth && naturalHeight) {
+                                setPreviewIsPortrait(naturalHeight > naturalWidth * 1.05);
+                              }
+                            }}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <ImageIcon className="h-7 w-7 text-neutral-700" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 text-center">
+                        <p className="text-[10px] font-mono uppercase tracking-widest text-rose-300">
+                          STATION 0{stations.length + 1} • {milestoneDate || 'DATE'}
+                        </p>
+                        <h3 className="mt-1 font-serif text-lg font-bold text-white truncate">
+                          {stationTitle || 'Station Title'}
+                        </h3>
+                        <p className="mt-1 text-xs italic text-amber-300 line-clamp-2">
+                          {caption || 'Optional board caption'}
+                        </p>
+                      </div>
                     </div>
                   </div>
                 </div>
-                <p className="mt-3 text-[11px] text-neutral-500">
-                  Tip: To add extra photos between stations, use the <strong className="text-neutral-300">Track Boards</strong> tab or click <strong className="text-neutral-300">Add Photo</strong> on any station card.
+
+                {/* Mini Archival Secret Note Preview */}
+                <div className="rounded-xl border border-stone-300/20 bg-[#FAF6EE] p-3.5 text-stone-900 shadow-md">
+                  <div className="flex items-center justify-between border-b border-stone-300/70 pb-1.5">
+                    <span className="font-mono text-[9px] font-bold uppercase tracking-widest text-rose-800">
+                      POLAROID FLIP NOTE PREVIEW
+                    </span>
+                    <span className="font-mono text-[9px] text-stone-500">
+                      {milestoneDate || 'ARCHIVE'}
+                    </span>
+                  </div>
+                  <p className="mt-2 font-serif text-xs italic leading-relaxed text-stone-700 line-clamp-3">
+                    &ldquo;
+                    {secretLetter ||
+                      caption ||
+                      'Every kilometer along these rails holds a piece of our story.'}
+                    &rdquo;
+                  </p>
+                </div>
+
+                <p className="text-[11px] text-neutral-500">
+                  Tip: Extra photos between stations can be added from the <strong className="text-neutral-300">Track Boards</strong> tab or via <strong className="text-neutral-300">Add Photo</strong> on any station card.
                 </p>
               </div>
             </div>

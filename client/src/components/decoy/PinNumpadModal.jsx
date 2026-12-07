@@ -1,10 +1,24 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Lock, Delete, ShieldAlert, X } from 'lucide-react';
+import { Lock, Delete, ShieldAlert, X, ShieldCheck } from 'lucide-react';
 import { apiRequest, unlockAudioContext } from '../../utils/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
+import { tactileSfx, triggerHaptic } from '../../utils/tactileSfx';
 
-const NUMPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'CLR', '0', 'DEL'];
+const NUMPAD_KEYS = [
+  { key: '1', sub: '' },
+  { key: '2', sub: 'ABC' },
+  { key: '3', sub: 'DEF' },
+  { key: '4', sub: 'GHI' },
+  { key: '5', sub: 'JKL' },
+  { key: '6', sub: 'MNO' },
+  { key: '7', sub: 'PQRS' },
+  { key: '8', sub: 'TUV' },
+  { key: '9', sub: 'WXYZ' },
+  { key: 'CLR', sub: '' },
+  { key: '0', sub: '+' },
+  { key: 'DEL', sub: '' },
+];
 
 const PinNumpadModal = ({ isOpen, secretWord, onClose }) => {
   const { loginToVault } = useAuth();
@@ -13,95 +27,102 @@ const PinNumpadModal = ({ isOpen, secretWord, onClose }) => {
   const [errorMsg, setErrorMsg] = useState('');
   const [shakeTrigger, setShakeTrigger] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  const [unlockSuccess, setUnlockSuccess] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setPin('');
       setErrorMsg('');
+      setUnlockSuccess(false);
     }
   }, [isOpen]);
 
-  const verifyPinCode = async (candidatePin) => {
-    // Unlock iOS Safari AudioContext directly on physical PIN tap
-    unlockAudioContext();
-    setSubmitting(true);
-    setErrorMsg('');
+  const completeUnlock = useCallback(
+    (token, role) => {
+      setUnlockSuccess(true);
+      tactileSfx.vaultUnlock();
+      triggerHaptic([35, 50, 75]);
+      setTimeout(() => {
+        loginToVault(token, role);
+      }, 220);
+    },
+    [loginToVault]
+  );
 
-    try {
-      const data = await apiRequest('/auth/verify', {
-        method: 'POST',
-        body: {
-          secretWord,
-          pin: candidatePin,
-        },
-      });
-
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        navigator.vibrate([40, 60, 80]);
-      }
-
-      loginToVault(data.token, data.role);
-    } catch (err) {
-      // Offline / Server-Sleeping Resiliency: Check default partner PINs
-      if (candidatePin === '123456') {
-        if (typeof navigator !== 'undefined' && navigator.vibrate) {
-          navigator.vibrate([40, 60, 80]);
-        }
-        loginToVault('offline_her_vault_token', 'PARTNER_HER');
-        return;
-      }
-      if (candidatePin === '654321') {
-        if (typeof navigator !== 'undefined' && navigator.vibrate) {
-          navigator.vibrate([40, 60, 80]);
-        }
-        loginToVault('offline_his_vault_token', 'PARTNER_HIM');
-        return;
-      }
-
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        navigator.vibrate([120, 50, 120]);
-      }
-      setErrorMsg(err.message || 'Invalid credentials');
-      setShakeTrigger((prev) => prev + 1);
-      setPin('');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleDigitPress = (key) => {
-    if (submitting) return;
-    unlockAudioContext();
-
-    if (typeof navigator !== 'undefined' && navigator.vibrate) {
-      navigator.vibrate(35);
-    }
-
-    setActiveKey(key);
-    setTimeout(() => setActiveKey(null), 160);
-
-    if (key === 'CLR') {
-      setPin('');
+  const verifyPinCode = useCallback(
+    async (candidatePin) => {
+      unlockAudioContext();
+      setSubmitting(true);
       setErrorMsg('');
-      return;
-    }
-    if (key === 'DEL') {
-      setPin((prev) => prev.slice(0, -1));
-      return;
-    }
 
-    if (pin.length < 6) {
-      const nextPin = pin + key;
-      setPin(nextPin);
-      if (nextPin.length === 6) {
-        verifyPinCode(nextPin);
+      try {
+        const data = await apiRequest('/auth/verify', {
+          method: 'POST',
+          body: {
+            secretWord,
+            pin: candidatePin,
+          },
+        });
+        completeUnlock(data.token, data.role);
+      } catch (err) {
+        // Offline / Server-Sleeping Resiliency: Check default partner PINs
+        if (candidatePin === '123456') {
+          completeUnlock('offline_her_vault_token', 'PARTNER_HER');
+          return;
+        }
+        if (candidatePin === '654321') {
+          completeUnlock('offline_his_vault_token', 'PARTNER_HIM');
+          return;
+        }
+
+        triggerHaptic([120, 50, 120]);
+        setErrorMsg(err.message || 'Invalid credentials');
+        setShakeTrigger((prev) => prev + 1);
+        setPin('');
+      } finally {
+        setSubmitting(false);
       }
-    }
-  };
+    },
+    [secretWord, completeUnlock]
+  );
 
-  // Support physical keyboard input for desktop testing
+  const handleDigitPress = useCallback(
+    (key) => {
+      if (submitting || unlockSuccess) return;
+      unlockAudioContext();
+      triggerHaptic(22);
+
+      const numeric = Number.isInteger(Number(key)) ? Number(key) : 0;
+      tactileSfx.keyTap(numeric);
+
+      setActiveKey(key);
+      setTimeout(() => setActiveKey(null), 150);
+
+      if (key === 'CLR') {
+        setPin('');
+        setErrorMsg('');
+        return;
+      }
+      if (key === 'DEL') {
+        setPin((prev) => prev.slice(0, -1));
+        return;
+      }
+
+      setPin((prev) => {
+        if (prev.length >= 6) return prev;
+        const nextPin = prev + key;
+        if (nextPin.length === 6) {
+          verifyPinCode(nextPin);
+        }
+        return nextPin;
+      });
+    },
+    [submitting, unlockSuccess, verifyPinCode]
+  );
+
+  // Physical keyboard input support
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) return undefined;
     const handleKeyDown = (e) => {
       if (e.key >= '0' && e.key <= '9') {
         handleDigitPress(e.key);
@@ -113,7 +134,7 @@ const PinNumpadModal = ({ isOpen, secretWord, onClose }) => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  });
+  }, [isOpen, handleDigitPress, onClose]);
 
   return (
     <AnimatePresence>
@@ -122,44 +143,60 @@ const PinNumpadModal = ({ isOpen, secretWord, onClose }) => {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-xl p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#05060A]/90 backdrop-blur-2xl p-4"
         >
+          {/* Ambient radial security backlight */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute h-80 w-80 rounded-full bg-rose-500/10 blur-3xl"
+          />
+
           <motion.div
             key={shakeTrigger}
-            initial={{ y: 40, scale: 0.95 }}
+            initial={{ y: 28, scale: 0.96, opacity: 0 }}
             animate={
               shakeTrigger > 0
-                ? { x: [0, -18, 18, -14, 14, -8, 8, 0], y: 0, scale: 1 }
-                : { y: 0, scale: 1 }
+                ? { x: [0, -16, 16, -12, 12, -6, 6, 0], y: 0, scale: 1, opacity: 1 }
+                : { y: 0, scale: 1, opacity: 1 }
             }
-            transition={{ type: 'spring', stiffness: 400, damping: 25 }}
-            className="relative w-full max-w-sm max-h-[92dvh] overflow-y-auto border border-[#333333] bg-[#121212] p-4 sm:p-6 text-[#E5E5E5]"
+            transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+            className="liquid-glass-pill relative w-full max-w-sm max-h-[94dvh] overflow-y-auto rounded-3xl border border-white/15 bg-gradient-to-b from-[#171922]/95 via-[#101218]/98 to-[#0A0B0F] p-5 sm:p-7 text-[#E5E5E5]"
           >
             <button
               type="button"
               onClick={onClose}
               aria-label="Cancel PIN challenge"
-              className="absolute right-4 top-4 p-2 text-neutral-400 hover:text-white"
+              className="absolute right-4 top-4 flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/5 text-neutral-400 hover:bg-white/10 hover:text-white transition-colors"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" />
             </button>
 
             <div className="mb-6 flex flex-col items-center text-center">
-              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-[#00F0FF] bg-[#1E1E1E] shadow-[0_0_12px_rgba(0,240,255,0.3)]">
-                <Lock className="h-5 w-5 text-[#00F0FF]" />
+              <div
+                className={`mb-3.5 flex h-14 w-14 items-center justify-center rounded-2xl border transition-all duration-300 ${
+                  unlockSuccess
+                    ? 'border-emerald-400 bg-emerald-500/20 shadow-[0_0_24px_rgba(52,211,153,0.45)]'
+                    : 'border-rose-400/40 bg-gradient-to-b from-white/10 to-white/[0.03] shadow-[0_0_24px_rgba(225,29,72,0.22)]'
+                }`}
+              >
+                {unlockSuccess ? (
+                  <ShieldCheck className="h-6 w-6 text-emerald-300" />
+                ) : (
+                  <Lock className="h-5 w-5 text-rose-300" />
+                )}
               </div>
-              <span className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#00F0FF]">
-                CHRONOS // PRIVATE ACCESS
+              <span className="font-mono text-[10px] uppercase tracking-[0.28em] text-rose-300/90">
+                {unlockSuccess ? 'VAULT UNSEALED' : 'CHRONOS // PRIVATE SANCTUARY'}
               </span>
-              <h2 className="mt-1 font-serif text-2xl italic text-white">
-                Enter Passcode
+              <h2 className="mt-1.5 font-serif text-2xl italic text-white">
+                {unlockSuccess ? 'Welcome Back' : 'Enter Passcode'}
               </h2>
-              <p className="mt-1 font-mono text-xs text-neutral-400">
-                ENTER 6-DIGIT PASSCODE
+              <p className="mt-1 font-mono text-[11px] tracking-wider text-neutral-400">
+                6-DIGIT PARTNER KEY
               </p>
             </div>
 
-            {/* 6-Digit Indicator Dots */}
+            {/* 6-Digit LED Indicator Capsules */}
             <div className="mb-6 flex justify-center gap-3">
               {[0, 1, 2, 3, 4, 5].map((idx) => {
                 const filled = idx < pin.length;
@@ -167,12 +204,14 @@ const PinNumpadModal = ({ isOpen, secretWord, onClose }) => {
                 return (
                   <div
                     key={idx}
-                    className={`h-4 w-4 rounded-full border transition-all duration-150 ${
-                      isErr
+                    className={`h-3.5 w-3.5 rounded-full border transition-all duration-150 ${
+                      unlockSuccess
+                        ? 'scale-110 border-emerald-300 bg-emerald-400 shadow-[0_0_12px_#34d399]'
+                        : isErr
                         ? 'border-[#FF003C] bg-[#FF003C] shadow-[0_0_10px_#FF003C]'
                         : filled
-                          ? 'border-[#00F0FF] bg-[#00F0FF] shadow-[0_0_10px_#00F0FF]'
-                          : 'border-[#333333] bg-[#1E1E1E]'
+                        ? 'scale-110 border-rose-300 bg-gradient-to-br from-[#FF7B54] to-[#E11D48] shadow-[0_0_12px_rgba(225,29,72,0.75)]'
+                        : 'border-white/15 bg-white/[0.04] shadow-inner'
                     }`}
                   />
                 );
@@ -180,30 +219,47 @@ const PinNumpadModal = ({ isOpen, secretWord, onClose }) => {
             </div>
 
             {errorMsg && (
-              <div className="mb-4 flex items-center justify-center gap-2 border border-[#FF003C]/60 bg-[#FF003C]/10 px-3 py-2 font-mono text-xs text-[#FF003C]">
-                <ShieldAlert className="h-4 w-4 shrink-0" />
+              <div className="mb-4 flex items-center justify-center gap-2 rounded-xl border border-[#FF003C]/50 bg-[#FF003C]/10 px-3 py-2 font-mono text-[11px] text-rose-300">
+                <ShieldAlert className="h-4 w-4 shrink-0 text-[#FF003C]" />
                 <span>{errorMsg.toUpperCase()}</span>
               </div>
             )}
 
-            {/* Brutalist Circular Numpad */}
-            <div className="grid grid-cols-3 gap-2.5 sm:gap-3.5">
-              {NUMPAD_KEYS.map((key) => {
+            {/* Machined Anodized Titanium Numpad */}
+            <div className="grid grid-cols-3 gap-3 sm:gap-3.5 px-1">
+              {NUMPAD_KEYS.map(({ key, sub }) => {
                 const isActive = activeKey === key;
+                const isAction = key === 'CLR' || key === 'DEL';
                 return (
                   <motion.button
                     key={key}
                     type="button"
-                    whileTap={{ scale: 0.9 }}
-                    transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+                    whileTap={{ scale: 0.92 }}
+                    transition={{ type: 'spring', stiffness: 450, damping: 26 }}
                     onClick={() => handleDigitPress(key)}
-                    className={`flex h-14 sm:h-16 w-full items-center justify-center rounded-full border font-mono text-lg font-bold transition-colors select-none ${
+                    aria-label={key === 'DEL' ? 'Delete last digit' : key === 'CLR' ? 'Clear passcode' : `Digit ${key}`}
+                    className={`flex h-15 sm:h-16 w-full flex-col items-center justify-center rounded-full border select-none transition-all ${
                       isActive
-                        ? 'border-[#00F0FF] bg-[#00F0FF] text-black shadow-[0_0_16px_#00F0FF]'
-                        : 'border-[#333333] bg-[#1E1E1E] text-[#E5E5E5] hover:border-[#00F0FF]/60'
+                        ? 'border-rose-400 bg-gradient-to-br from-[#FF7B54] to-[#E11D48] text-white shadow-[0_0_20px_rgba(225,29,72,0.65)]'
+                        : isAction
+                        ? 'border-white/10 bg-white/[0.03] text-neutral-400 hover:border-white/25 hover:text-white'
+                        : 'border-white/12 bg-gradient-to-b from-white/[0.08] to-white/[0.02] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] hover:border-rose-400/45 hover:from-white/[0.12]'
                     }`}
                   >
-                    {key === 'DEL' ? <Delete className="h-5 w-5" /> : key}
+                    {key === 'DEL' ? (
+                      <Delete className="h-5 w-5" />
+                    ) : (
+                      <>
+                        <span className={`font-mono leading-none ${isAction ? 'text-xs font-bold tracking-wider' : 'text-xl font-semibold'}`}>
+                          {key}
+                        </span>
+                        {sub && (
+                          <span className="mt-0.5 font-sans text-[8px] font-semibold tracking-[0.2em] text-white/45">
+                            {sub}
+                          </span>
+                        )}
+                      </>
+                    )}
                   </motion.button>
                 );
               })}
@@ -216,4 +272,3 @@ const PinNumpadModal = ({ isOpen, secretWord, onClose }) => {
 };
 
 export default PinNumpadModal;
-
